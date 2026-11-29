@@ -4,6 +4,7 @@ import uuid
 from stash_ingest.encoding import encode
 from stash_ingest.outbox import Outbox
 from stash_ingest.scheduled_calls import ScheduledCalls
+from stash_ingest.source_calls import RETIRE_AFTER_SECONDS, SourceCalls, retire_finished_schedules
 from stash_archive.bundle import export_archive, import_archive
 from stash_archive.storage import InvalidArchive
 from test_receipts import ReceiptFixture, ORIGIN, PRODUCER, MEDIA_ROOT, retain_discovery_journals
@@ -43,6 +44,33 @@ class ScheduledArchiveTests(ReceiptFixture):
         self.box.db.execute('DELETE FROM source_calls')
         with self.assertRaisesRegex(InvalidArchive, 'handoff'):
             self.verify()
+
+    def test_redgifs_schedules_are_valid_retained_intents(self):
+        self.calls = ScheduledCalls(self.box)
+        self.calls.record(str(uuid.uuid4()), 'b'*64, lambda: {'service': 'redgifs', 'mode': 'new', 'source': {
+            'root_uuid': MEDIA_ROOT, 'operation': 'download', 'policy_sha256': 'a'*64, 'cooldown_seconds': 0,
+            'window': {'since': None, 'until': '2026-10-24T07:00:00.000Z'}}})
+        self.assertEqual(self.verify()['producers'][0]['scheduled_calls']['counts']['pending'], 1)
+
+    def test_retired_finished_schedule_leaves_a_valid_producer_archive(self):
+        self.record()
+        target = 'https://www.reddit.com/user/example/submitted/?sort=new'
+        collection = str(uuid.uuid4())
+        self.calls.finish(self.calls.claim(), [target], {target: {'collection_uuid': collection, 'revision': 1}})
+        calls = SourceCalls(self.box)
+        delivery = calls.claim(str(uuid.uuid4()))
+        self.assertEqual(calls.bind(delivery, delivery.targets[0], {'target_url': target, 'state': 'resolved', 'has_more': False,
+            'candidates': [{'collection_uuid': collection, 'collection_revision': 1, 'state': 'active'}]}), 'queued')
+        with self.box.transaction():
+            self.assertEqual(retire_finished_schedules(self.box.db, self.box.clock(), calls=1), (0, 0))
+            self.assertEqual(retire_finished_schedules(self.box.db, self.box.clock() + RETIRE_AFTER_SECONDS, calls=1), (1, 1))
+        report = self.verify()['producers'][0]
+        self.assertEqual(report['scheduled_calls']['counts']['recorded'], 0)
+        archive, restored = self.root/'archive', self.root/'restored'
+        export_archive(self.library, archive, components=[{'role':'producer_outbox','name':'worker.sqlite','path':self.outbox}], reserve=0)
+        import_archive(archive, restored, reserve=0)
+        self.assertEqual(self.verify(library=restored/'library.sqlite', outbox=restored/'components/producer_outbox/worker.sqlite')
+                         ['producers'][0]['scheduled_calls'], report['scheduled_calls'])
 
     def test_schema_nineteen_remains_valid_and_cannot_omit_new_pending_requests(self):
         self.record()

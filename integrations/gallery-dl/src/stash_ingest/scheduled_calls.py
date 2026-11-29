@@ -6,7 +6,7 @@ from .client import Unavailable
 from .encoding import InvalidData, decode, digest, encode, identifier
 from .events import sha256
 from .outbox import Capacity, Conflict, LeaseLost
-from .source_calls import SourceCalls, definition
+from .source_calls import RETIRE_AFTER_SECONDS, SourceCalls, definition, retire_finished_schedules
 from .subscriptions import subscribed_targets
 
 SERVICES = ('reddit', 'redgifs', 'twitter', 'instagram', 'coomer', 'kemono', 'bluesky', 'tiktok')
@@ -50,6 +50,18 @@ class ScheduledCalls:
         identifier(call)
         return self.db.execute('SELECT * FROM scheduled_calls WHERE uuid=?', (call,)).fetchone()
 
+    def _fits(self):
+        return self.db.execute('SELECT count(*) FROM scheduled_calls').fetchone()[0] < self.max_calls
+
+    def _reclaim(self):
+        """Retire old finished intents, with a tenth of the capacity as headroom."""
+        now = self.box.clock()
+        needed = self.db.execute('SELECT count(*) FROM scheduled_calls').fetchone()[0] + 1 - self.max_calls + self.max_calls // 10
+        needed -= self.db.execute("""DELETE FROM scheduled_calls WHERE seq IN (SELECT seq FROM scheduled_calls
+            WHERE state='empty' AND created_at<=? ORDER BY seq LIMIT ?)""", (now - RETIRE_AFTER_SECONDS, needed)).rowcount
+        if needed > 0:
+            retire_finished_schedules(self.db, now, calls=needed)
+
     @staticmethod
     def definition(row):
         if digest(row['definition']) != row['definition_sha256']:
@@ -74,7 +86,9 @@ class ScheduledCalls:
                 if previous['request_sha256'] != request_sha256:
                     raise Conflict('Caller UUID already identifies different options')
             else:
-                if self.db.execute('SELECT count(*) FROM scheduled_calls').fetchone()[0] >= self.max_calls:
+                if not self._fits():
+                    self._reclaim()
+                if not self._fits():
                     raise Capacity('Scheduling capacity exhausted; existing requests are retained')
                 self.db.execute("""INSERT INTO scheduled_calls(uuid,request_sha256,definition,definition_sha256,
                     state,available_at,created_at) VALUES(?,?,?,?,'pending',?,?)""",

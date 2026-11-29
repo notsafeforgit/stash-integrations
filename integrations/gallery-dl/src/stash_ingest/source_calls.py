@@ -46,6 +46,44 @@ def migrate(db):
         BEGIN SELECT RAISE(ABORT,'caller bindings are immutable'); END""")
 
 
+# A scheduled call's UUID belongs to one launcher invocation, which replays it
+# only while that invocation runs.
+RETIRE_AFTER_SECONDS = 7 * 86400
+
+
+def retire_finished_schedules(db, now, *, calls=0, targets=0):
+    """Free snapshot capacity inside the caller's insert transaction.
+
+    Deletes the oldest scheduled snapshots recorded at least seven days ago whose
+    targets are all queued, together with their scheduling intents, until `calls`
+    snapshots and `targets` targets are free. Their tickets, run requests and
+    receipts are separate and retained. Other callers' snapshots, backfill
+    children and calls with targets awaiting lookup or review are kept.
+    Returns the number of snapshots and targets retired.
+    """
+    if not db.in_transaction:
+        raise RuntimeError("Retiring caller snapshots requires the caller transaction")
+    freed_calls = freed_targets = 0
+    while freed_calls < calls or freed_targets < targets:
+        rows = db.execute("""SELECT c.uuid,c.target_count FROM source_calls c
+            JOIN scheduled_calls s ON s.uuid=c.uuid AND s.state='recorded'
+            WHERE c.created_at<=?
+              AND NOT EXISTS (SELECT 1 FROM source_call_targets t WHERE t.call_uuid=c.uuid AND t.state!='queued')
+              AND NOT EXISTS (SELECT 1 FROM backfill_calls b WHERE b.source_uuid=c.uuid)
+            ORDER BY c.seq LIMIT 100""", (now - RETIRE_AFTER_SECONDS,)).fetchall()
+        if not rows:
+            break
+        for row in rows:
+            if freed_calls >= calls and freed_targets >= targets:
+                break
+            db.execute("DELETE FROM source_call_targets WHERE call_uuid=?", (row["uuid"],))
+            db.execute("DELETE FROM source_calls WHERE uuid=?", (row["uuid"],))
+            db.execute("DELETE FROM scheduled_calls WHERE uuid=?", (row["uuid"],))
+            freed_calls += 1
+            freed_targets += row["target_count"]
+    return freed_calls, freed_targets
+
+
 def definition(value):
     if not isinstance(value, dict) or set(value) - {'subscriptions'} != {"root_uuid", "operation", "policy_sha256", "cooldown_seconds", "window"}:
         raise InvalidData("Caller definitions require a root, operation, policy, cooldown and window")
@@ -147,15 +185,26 @@ class SourceCalls:
             if previous["request_sha256"] != request_sha256:
                 raise Conflict("Caller UUID already identifies different options")
             return
-        if (self.db.execute("SELECT count(*) FROM source_calls").fetchone()[0] >= self.max_calls
-                or self.db.execute("SELECT count(*) FROM source_call_targets").fetchone()[0] + len(targets) > self.max_targets):
-            raise Capacity("Caller capacity exhausted; existing snapshots are retained")
+        if not self._fits(len(targets)):
+            # Retire with a tenth of the capacity as headroom, so the following
+            # callers do not each pay for a reclaim.
+            calls = self.db.execute("SELECT count(*) FROM source_calls").fetchone()[0] + 1 - self.max_calls
+            held = self.db.execute("SELECT count(*) FROM source_call_targets").fetchone()[0] + len(targets) - self.max_targets
+            retire_finished_schedules(self.db, self.box.clock(),
+                calls=calls + self.max_calls // 10 if calls > 0 else 0,
+                targets=held + self.max_targets // 10 if held > 0 else 0)
+            if not self._fits(len(targets)):
+                raise Capacity("Caller capacity exhausted; existing snapshots are retained")
         now, body = self.box.clock(), encode(spec, 8 << 20)
         self.db.execute("""INSERT INTO source_calls(uuid,request_sha256,definition,definition_sha256,
             operation,until_stamp,target_count,created_at) VALUES(?,?,?,?,?,?,?,?)""",
             (call_uuid, request_sha256, body, digest(body), spec["operation"], spec["window"]["until"], len(targets), now))
         self.db.executemany("""INSERT INTO source_call_targets(call_uuid,position,target_url,state,available_at)
             VALUES(?,?,?,'pending',?)""", [(call_uuid, index, target, now) for index, target in enumerate(targets, 1)])
+
+    def _fits(self, count):
+        return (self.db.execute("SELECT count(*) FROM source_calls").fetchone()[0] < self.max_calls
+                and self.db.execute("SELECT count(*) FROM source_call_targets").fetchone()[0] + count <= self.max_targets)
 
     def summary(self, call_uuid=None):
         row = self._find(call_uuid) if call_uuid is not None else None

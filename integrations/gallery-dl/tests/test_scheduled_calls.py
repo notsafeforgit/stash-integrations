@@ -12,7 +12,8 @@ from stash_ingest.client import Client, Unavailable
 from stash_ingest.launchers import reddit_main, redgifs_main
 from stash_ingest.outbox import Capacity, Conflict, LeaseLost, Outbox
 from stash_ingest.scheduled_calls import ScheduledCalls, advance_schedule
-from stash_ingest.source_calls import SourceCalls
+from stash_ingest.encoding import InvalidData, decode
+from stash_ingest.source_calls import RETIRE_AFTER_SECONDS, SourceCalls, resolve_once
 from helpers import PRODUCER, ROOT
 import test_launchers
 
@@ -242,3 +243,113 @@ class SchedulingTests(unittest.TestCase):
             result = advance_schedule(self.calls, self.client, call=call)
             self.assertEqual(result['state'], 'pending' if status in (408,425,429,500,502,503,504) else 'review')
             self.assertEqual(result['http_status'], status)
+
+
+class RetirementTests(unittest.TestCase):
+    COLLECTION = '10000000-0000-4000-8000-000000000001'
+    open, record = SchedulingTests.open, SchedulingTests.record
+
+    def setUp(self):
+        SchedulingTests.setUp(self)
+        self.page = self.client._request.return_value
+        self.unresolved = set()
+        self.client._request.return_value = None
+        self.client._request.side_effect = self.http
+        self.client.capabilities.return_value = {'source_subscriptions': True, 'collection_lookup': True}
+
+    def http(self, method, route, body=None, **kwargs):
+        if route != '/collections/lookup':
+            return self.page
+        request = decode(body)
+        return {'root_uuid': request['root_uuid'], 'targets': [{'target_url': url, 'has_more': False,
+            'candidates': [] if url in self.unresolved else [
+                {'collection_uuid': self.COLLECTION, 'collection_revision': 1, 'state': 'active', 'retrieval_url': url}]}
+            for url in request['targets']]}
+
+    def queued(self):
+        call = str(uuid.uuid4())
+        self.record(call)
+        self.assertEqual(advance_schedule(self.calls, self.client, call=call)['state'], 'recorded')
+        while resolve_once(SourceCalls(self.box), self.client)['state'] not in ('idle',):
+            pass
+        return call
+
+    def rows(self, call):
+        db = self.box.db
+        return tuple(db.execute(f'SELECT count(*) FROM {table} WHERE {column}=?', (call,)).fetchone()[0]
+                     for table, column in (('scheduled_calls', 'uuid'), ('source_calls', 'uuid'), ('source_call_targets', 'call_uuid')))
+
+    def count(self, table):
+        return self.box.db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+
+    def test_full_snapshot_capacity_retires_the_oldest_finished_schedule_and_keeps_its_tickets(self):
+        with patch.dict(SourceCalls.__init__.__kwdefaults__, {'max_targets': 4}):
+            old, kept = self.queued(), self.queued()
+            self.assertEqual(SourceCalls(self.box).summary(old)['counts']['queued'], 2)
+            tickets, requests = self.count('run_intent_tickets'), self.count('run_intents')
+            self.now += RETIRE_AFTER_SECONDS
+            new = str(uuid.uuid4())
+            self.record(new)
+            self.assertEqual(advance_schedule(self.calls, self.client, call=new)['state'], 'recorded')
+        self.assertEqual(self.rows(old), (0, 0, 0))
+        self.assertEqual(self.rows(kept), (1, 1, 2))
+        self.assertEqual(self.rows(new), (1, 1, 2))
+        self.assertEqual((self.count('run_intent_tickets'), self.count('run_intents')), (tickets, requests))
+        with self.assertRaises(InvalidData):
+            self.calls.summary(old)
+
+    def test_recent_reviewed_and_other_callers_snapshots_hold_capacity(self):
+        with patch.dict(SourceCalls.__init__.__kwdefaults__, {'max_targets': 2}):
+            recent = self.queued()
+            self.now += RETIRE_AFTER_SECONDS - 1
+            waiting = str(uuid.uuid4())
+            self.record(waiting)
+            result = advance_schedule(self.calls, self.client, call=waiting)
+            self.assertEqual((result['state'], result['error_code']), ('pending', 'caller_submission_capacity'))
+            self.assertEqual(self.rows(recent), (1, 1, 2))
+            # Once old enough, the next retry records the waiting intent.
+            self.now += 300
+            self.assertEqual(advance_schedule(self.calls, self.client, call=waiting)['state'], 'recorded')
+            self.assertEqual(self.rows(recent), (0, 0, 0))
+
+            reviewed = waiting
+            self.unresolved = {row[0] for row in self.box.db.execute(
+                'SELECT target_url FROM source_call_targets WHERE call_uuid=? LIMIT 1', (reviewed,))}
+            while resolve_once(SourceCalls(self.box), self.client)['state'] != 'idle':
+                pass
+            self.assertEqual(SourceCalls(self.box).summary(reviewed)['state'], 'review')
+            self.now += 2 * RETIRE_AFTER_SECONDS
+            blocked = str(uuid.uuid4())
+            self.record(blocked)
+            self.assertEqual(advance_schedule(self.calls, self.client, call=blocked)['state'], 'pending')
+            self.assertEqual(self.rows(reviewed), (1, 1, 2))
+
+    def test_direct_caller_snapshots_are_never_retired(self):
+        calls = SourceCalls(self.box, max_targets=1)
+        target = 'https://www.reddit.com/user/example/submitted/?sort=new'
+        direct = str(uuid.uuid4())
+        calls.record(direct, 'b' * 64, lambda: {**spec()['source'], 'targets': [target]})
+        while resolve_once(calls, self.client)['state'] != 'idle':
+            pass
+        self.now += 2 * RETIRE_AFTER_SECONDS
+        with self.assertRaises(Capacity):
+            calls.record(str(uuid.uuid4()), 'b' * 64, lambda: {**spec()['source'], 'targets': [target]})
+        self.assertEqual(calls.summary(direct)['counts']['queued'], 1)
+
+    def test_full_scheduling_capacity_retires_old_empty_and_finished_intents(self):
+        limited = ScheduledCalls(self.box, max_calls=2)
+        empty = str(uuid.uuid4())
+        self.record(empty)
+        self.page, saved = {'items': [], 'total': 0}, self.page
+        self.assertEqual(advance_schedule(self.calls, self.client, call=empty)['state'], 'empty')
+        self.page = saved
+        finished = self.queued()
+        with self.assertRaises(Capacity):
+            limited.record(str(uuid.uuid4()), 'b' * 64, spec)
+        self.now += RETIRE_AFTER_SECONDS
+        limited.record(str(uuid.uuid4()), 'b' * 64, spec)
+        self.assertEqual(self.rows(empty), (0, 0, 0))
+        self.assertEqual(self.rows(finished), (1, 1, 2))
+        limited.record(str(uuid.uuid4()), 'b' * 64, spec)
+        self.assertEqual(self.rows(finished), (0, 0, 0))
+

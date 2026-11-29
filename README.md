@@ -255,3 +255,13 @@ a snapshot automounted for reading can stay busy briefly after its reader exits.
 A destroy that timed out is not repeated, since it may still be running. Foreign
 holds and clones still block release. Producer outbox schema 26, execution
 contract v10 and capture v1 are unchanged, so workers can stay on v0.6.52.
+
+Release v0.6.54 lets regular subscription checks keep running once their history
+fills the producer's caller snapshot bounds (100,000 targets, 10,000 calls or
+10,000 scheduling intents). New checks had waited indefinitely as
+`caller_submission_capacity`. The oldest finished scheduled snapshots, recorded at
+least seven days earlier with every target queued, are now retired with their
+intents when a new one needs room. Tickets, run requests and receipts are kept.
+The archive reader now also accepts retained Redgifs scheduling intents, which
+workers have recorded since v0.6.11. Producer outbox schema 26, execution contract
+v10 and capture v1 are unchanged.

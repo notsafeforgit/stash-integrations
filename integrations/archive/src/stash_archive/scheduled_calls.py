@@ -25,7 +25,7 @@ def verify_scheduled_calls(queue, version):
             identifier(row['uuid'])
             spec = checked_json(row['definition'], 16384)
             if (set(spec) != {'service', 'mode', 'source'}
-                    or spec['service'] not in ('reddit', 'twitter', 'instagram', 'coomer', 'kemono', 'bluesky', 'tiktok')
+                    or spec['service'] not in ('reddit', 'redgifs', 'twitter', 'instagram', 'coomer', 'kemono', 'bluesky', 'tiktok')
                     or spec['mode'] not in ('new', 'top') or spec['service'] != 'reddit' and spec['mode'] != 'new'
                     or not isinstance(row['request_sha256'], str) or not HEX.fullmatch(row['request_sha256'])
                     or hashlib.sha256(row['definition']).hexdigest() != row['definition_sha256']

@@ -2692,6 +2692,19 @@ Use `stash-ingest ... schedules-status [--call UUID]` to inspect scheduling and
 `stash-ingest ... retry-schedule UUID` after correcting a reviewed failure. The
 normal worker dispatcher resumes it. No website requests are made by this stage.
 
+Caller snapshots are bounded at 10,000 calls and 100,000 targets, and scheduling
+intents at 10,000. Each recorded subscription check keeps its frozen targets, so
+regular checks reach those bounds within weeks. When a new snapshot or intent would
+exceed one, the oldest scheduled snapshots recorded at least seven days earlier,
+with every target queued, are retired together with their intents, freeing a tenth
+of the bound as headroom. Old `empty` intents go first for the intent bound. Their
+tickets, run requests and receipts remain, so queued work and later receipts are
+unaffected, and an archive of the producer stays valid. Other callers' snapshots,
+backfill children and calls with targets awaiting lookup or review are never
+retired; if they fill the queue, new checks wait as `caller_submission_capacity`.
+A scheduled caller UUID is only replayed by its own launcher invocation. Reusing an
+explicit `--call` UUID after its intent was retired starts a new intent.
+
 Upgrade all users of a shared producer database and the archive reader to v0.6.7
 before opening it with schema-20 workers. Older binaries deliberately reject the
 new schema. This includes n8n command bridges and host maintenance clients, not
