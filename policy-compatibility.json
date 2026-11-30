@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v10",
-  "implementation_sha256": "316d85b5c93becc2b914a20044b50509961766fa29616511143b7e949878aa04",
+  "implementation_sha256": "af35a83789ddd6ad3830831eb4d514884b0d3b8380e2ee4a1eb07adb2e1278c3",
   "decision": "compatible",
-  "reason": "Release 0.6.54 only frees caller snapshot and scheduling capacity: when a new snapshot or intent would exceed its bound, the oldest scheduled snapshots recorded at least seven days earlier with every target queued are deleted together with their scheduling intents. Their tickets, run requests and receipts are kept, so queued work, admission, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Other callers' snapshots, backfill children and targets awaiting lookup or review are never retired. Producer schema 26, execution v10 and capture v1 are unchanged."
+  "reason": "Release 0.6.55 only bounds the duration of one local folder intake pass: stash-intake-folders stops taking new directory entries or pending deliveries after --max-seconds (default 600) and the next pass resumes from its journal. Admissions, request identities, pending limits, cursors and cycle completion keep their meaning; gallery workers, queued work, coverage, captures and retained outputs are unaffected. Producer schema 26, execution v10 and capture v1 are unchanged."
 }

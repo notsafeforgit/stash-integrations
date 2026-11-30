@@ -1,3 +1,4 @@
+import argparse
 from copy import deepcopy
 import hashlib
 import json
@@ -10,7 +11,7 @@ from stash_ingest.client import Unavailable
 from stash_ingest.dedupe import exclusive_lock
 from stash_ingest.encoding import InvalidData, encode
 from stash_ingest.intake_client import includes, page, preview, scan_scope, status
-from stash_ingest.intake_folder import FORMAT, configuration, requeue_failed, run
+from stash_ingest.intake_folder import FORMAT, configuration, requeue_failed, run, seconds
 from stash_ingest.intake_journal import Journal, database
 
 
@@ -346,6 +347,41 @@ class FolderIntakeTests(unittest.TestCase):
             run(config, client=server, now=2000000002)
             self.assertEqual(52, len(server.applies))
             self.assertEqual(52, len({r["relative_path"] for r in server.applies}))
+
+    def test_time_limit_stops_between_entries_and_the_next_pass_resumes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = fixture(directory)
+            server = Server(config)
+            server.immediate = True
+            for n in range(10):
+                server.add(f"file-{n:02}.mp4")
+            ticks = iter(range(1000))
+            first = run(config, client=server, now=2000000000, max_seconds=4, clock=lambda: next(ticks))
+            self.assertEqual((3, 3, True, 1), (first["visited"], first["submitted"], first["time_limited"],
+                                               first["remaining_directories"]))
+            second = run(config, client=server, now=2000000001)
+            self.assertNotIn("time_limited", second)
+            self.assertEqual((7, 0), (second["submitted"], second["remaining_directories"]))
+            self.assertEqual(10, len({r["relative_path"] for r in server.applies}))
+            self.assertEqual(0, run(config, client=server, now=2000000002)["visited"])
+
+    def test_time_limit_retains_pending_requests_it_did_not_reach(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = fixture(directory)
+            server = Server(config)
+            for n in range(3):
+                server.add(f"file-{n}.mp4")
+            self.assertEqual(2, run(config, client=server, now=2000000000)["pending"])
+            ticks = iter(range(1000))
+            result = run(config, client=server, now=2000000001, max_seconds=1, clock=lambda: next(ticks))
+            self.assertEqual((2, 0, True), (result["pending"], result["visited"], result["time_limited"]))
+            self.assertEqual(2, len(server.applies))
+
+    def test_max_seconds_accepts_whole_seconds_in_range(self):
+        self.assertEqual(600, seconds("600"))
+        for text in ("0", "86401", "1.5", "ten"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                seconds(text)
 
     def test_busy_backup_scope_changes_and_private_state(self):
         with tempfile.TemporaryDirectory() as directory:

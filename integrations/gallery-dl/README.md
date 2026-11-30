@@ -56,6 +56,10 @@ A terminal failure is kept against the file version it observed, so an unchanged
 file is not retried. After a server-side fix, `stash-intake-folders --config ...
 --requeue-failed ERROR_CODE` (for example `file_changed`) marks those failures for
 resubmission; later passes submit them within the usual pending limit.
+A pass stops taking new work after `--max-seconds` (default 600), finishing the
+request in flight, and reports `"time_limited": true`; the next pass resumes from
+the journal. Keep the limit, plus a few minutes for that request, under the
+unit's start timeout.
 While Stash is restarting or unreachable (no connection, a dropped one, or a
 502/503/504), `stash-intake-folders` and `stash-dedupe-host` print
 `{"skipped": true, "reason": "stash_unavailable"}` (or `network_unavailable`) and

@@ -265,3 +265,10 @@ intents when a new one needs room. Tickets, run requests and receipts are kept.
 The archive reader now also accepts retained Redgifs scheduling intents, which
 workers have recorded since v0.6.11. Producer outbox schema 26, execution contract
 v10 and capture v1 are unchanged.
+
+Release v0.6.55 bounds how long one local folder intake pass runs.
+`stash-intake-folders` stops taking new work after `--max-seconds` (default 600)
+and the next pass resumes from its journal. A pass had outlasted its unit's
+15-minute start timeout while a dedupe pass read the library and Stash's folder
+listings slowed. Producer outbox schema 26, execution contract v10 and capture v1
+are unchanged.

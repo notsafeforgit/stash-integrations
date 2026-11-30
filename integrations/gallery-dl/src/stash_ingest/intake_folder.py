@@ -78,9 +78,12 @@ def selected_collection(value, path):
     return max(matches, key=lambda item: len(item["path_prefix"].split("/")) if item["path_prefix"] != "." else 0) if matches else None
 
 
-def run(value, *, client=None, now=None):
+def run(value, *, client=None, now=None, max_seconds=None, clock=time.monotonic):
+    """One bounded pass. With max_seconds, stop taking new work once it elapses
+    (the request in flight still finishes); the journal resumes the walk."""
     value = configuration(value)
     now = int(time.time()) if now is None else now
+    deadline = None if max_seconds is None else clock() + max_seconds
     state, _ = private_directory(value["state_dir"])
     client = client or IntakeClient(value["endpoint"], value["api_key_file"])
     # The backup barrier makes the local admission journal and native server
@@ -89,14 +92,19 @@ def run(value, *, client=None, now=None):
         journal = Journal(state, value)
         pending = journal.pending()
         for request in pending:
+            if deadline is not None and clock() >= deadline:
+                return {**journal.summary(), "visited": 0, "submitted": 0, "time_limited": True}
             deliver(journal, client, request)
         pending_count = len(journal.pending())
         if pending_count >= value["max_pending"] or not journal.begin_cycle(now):
             return {**journal.summary(), "visited": 0, "submitted": 0}
         collections = {item["uuid"]: item for item in value["collections"]}
         submitted, visited = 0, 0
-        scopes, exclusions = {}, {}
+        scopes, exclusions, limited = {}, {}, False
         while visited < value["entries_per_run"] and pending_count < value["max_pending"]:
+            if deadline is not None and clock() >= deadline:
+                limited = True
+                break
             row = journal.next_directory()
             if row is None:
                 break
@@ -160,7 +168,10 @@ def run(value, *, client=None, now=None):
             journal.advance(row, listing, child)
             visited += 1
         journal.complete_cycle(now)
-        return {**journal.summary(), "visited": visited, "submitted": submitted, "scope_exclusions": exclusions}
+        result = {**journal.summary(), "visited": visited, "submitted": submitted, "scope_exclusions": exclusions}
+        if limited:
+            result["time_limited"] = True
+        return result
 
 
 def requeue_failed(value, error_code):
@@ -176,15 +187,29 @@ def requeue_failed(value, error_code):
         return {**journal.summary(), "requeued": requeued}
 
 
+def seconds(text):
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 86400:
+        raise argparse.ArgumentTypeError("expected whole seconds from 1 to 86400")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Discover local media in reviewed collections and resume native file imports")
     parser.add_argument("--config", required=True)
     parser.add_argument("--requeue-failed", metavar="ERROR_CODE",
                         help="Resubmit terminal failures with this server error code on later passes, then exit")
+    parser.add_argument("--max-seconds", type=seconds, default=600,
+                        help="Stop taking new work after this many seconds (default 600); the next pass resumes. "
+                             "A slow library listing, for example during dedupe, cannot then outlast a unit's start timeout")
     args = parser.parse_args(argv)
     try:
         value = decode(read_regular(args.config, 4 << 20), 4 << 20)
-        result = run(value) if args.requeue_failed is None else requeue_failed(value, args.requeue_failed)
+        result = (run(value, max_seconds=args.max_seconds) if args.requeue_failed is None
+                  else requeue_failed(value, args.requeue_failed))
     except BlockingIOError:
         result = {"skipped": True, "reason": "busy"}
     except (InvalidData, Unavailable, UnicodeError) as error:
