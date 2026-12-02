@@ -281,3 +281,12 @@ listing checkpoints. Leakgallery now fetches an app token before listing.
 Workers had rejected the new upstream commits since 2026-11-29 because these two
 fixture tests failed. Producer outbox schema 26, execution contract v10 and
 capture v1 are unchanged.
+
+Release v0.6.57 is execution contract v11. Upstream gallery-dl restored the
+combined Twitter media timeline, so the media route reads it as one timeline
+again instead of photos then videos, about halving routine check requests.
+Phased checkpoints, routine archived boundaries and the full-history search are
+unchanged. A v10 media checkpoint saved inside the photo or video timeline
+restarts that listing from the first page. Queued work needs explicit
+v10-to-v11 policy upgrades at deployment. Producer outbox schema 26 and capture
+v1 are unchanged.

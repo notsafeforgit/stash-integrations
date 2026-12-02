@@ -1122,8 +1122,7 @@ class GalleryTests(unittest.TestCase):
                      patch.object(TwitterExtractor, "metadata", return_value={}), \
                      patch.object(child, "tweets", listed), \
                      patch.object(TwitterAPI, "_user_id", user_id), \
-                     patch.object(TwitterAPI, "user_media_photos", listed), \
-                     patch.object(TwitterAPI, "user_media_videos", lambda *_: iter(())), \
+                     patch.object(TwitterAPI, "user_media", listed), \
                      patch.object(TwitterAPI, "user_original_timeline", listed), \
                      patch.object(NativeDownloadJob, "download", download):
                     # Other fixtures instantiate extractors directly, which

@@ -301,22 +301,21 @@ completing without reading anything.
 
 ### Twitter timelines and the history search
 
-`stash_ingest.twitter_listing` reads the media route as two timelines, photos
-then videos, and the posts route as the originals timeline. Its page
+`stash_ingest.twitter_listing` reads the media route as upstream's combined
+media timeline (`UserMedia`), a `?filter=photos` or `?filter=videos` media route
+as that one timeline, and the posts route as the originals timeline. Its page
 checkpoints (`twitter-listing-v1:`) record the phase, any search bound and the
 remote cursor, so a resumed run continues the right timeline. A first-page
 checkpoint is still the empty cursor saved by earlier releases. A checkpoint
-from the removed timeline endpoints restarts its listing from the first page,
-without treating archived posts as the end of a routine check.
+from a replaced endpoint restarts its listing from the first page, without
+treating archived posts as the end of a routine check. Execution v11 replaced
+v10's separate photo and video phases of the media route this way.
 
-Routine checks stop each timeline separately at its archived boundary. A post
-that also has a photo is not a boundary in the video timeline, since the photo
-timeline may have already downloaded it in this run.
+Routine checks stop the timeline at its archived boundary.
 
 Runs with no lower date bound (`initial` and `recovery` scans: new-account
 imports and explicit recovery) then search `from:<account>` for older posts.
-The search starts where the earliest-ending timeline stopped, which is the
-last post it listed. Each search is cursor-paged and the next begins below the
+The search starts where the timeline stopped, which is the last post it listed. Each search is cursor-paged and the next begins below the
 last post the previous one reached (`max_id`), until one finds nothing. Like
 upstream's removed traversal, the search is restricted to posts with links
 unless `text-tweets` is enabled, with an unfiltered search only when that finds

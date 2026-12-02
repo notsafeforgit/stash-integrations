@@ -14,7 +14,7 @@ from .encoding import InvalidData, encode
 from .runs import SourcePaused, source_scope
 
 
-TWITTER_LISTINGS = ('userphototimeline', 'uservideotimeline', 'useroriginalstimeline', 'userrepliestimeline',
+TWITTER_LISTINGS = ('usermedia', 'userphototimeline', 'uservideotimeline', 'useroriginalstimeline', 'userrepliestimeline',
                     'userrepoststimeline', 'userhighlightstweets', 'searchtimeline')
 
 

@@ -21,7 +21,7 @@ def chronological(target, producer):
     return False
 
 
-def posts(iterator, producer, category, *, resume_scope=True, manifest=None, boundary=None):
+def posts(iterator, producer, category, *, resume_scope=True, manifest=None):
     previous = None
     for entry in iterator:
         data = entry[0] if category == 'reddit' else entry
@@ -47,7 +47,6 @@ def posts(iterator, producer, category, *, resume_scope=True, manifest=None, bou
         producer.routine_post_attachments = set()
         yield entry
         if (not pinned and not replaying and not getattr(producer, 'redgifs_history_expanding', False)
-                and (boundary is None or boundary(data))
                 and (not resume_scope or not producer.resume_cursor)
                 and (producer.routine_post_archived or
                      (producer.routine_post_items and not producer.routine_post_new

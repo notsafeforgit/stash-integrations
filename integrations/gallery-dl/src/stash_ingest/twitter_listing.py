@@ -1,10 +1,10 @@
 """Resumable Twitter profile listings and the one-time available-history search.
 
-gallery-dl reads a profile's media tab as two timelines, all photos and then
-all videos. Its combined timeline/search traversal (`/timeline`) was removed
-and later restored; a `/timeline` URL here keeps the posts listing it was given
-while the traversal was gone. A media, posts or timeline extractor becomes an
-ordered list of phases. Each phase
+A profile's media tab is read as upstream's combined media timeline; a
+`/photos` or `/videos` filter reads only that timeline. Upstream's combined
+timeline/search traversal (`/timeline`) was removed and later restored; a
+`/timeline` URL here keeps the posts listing it was given while the traversal
+was gone. A media, posts or timeline extractor becomes an ordered list of phases. Each phase
 is one gallery-dl pagination call. A page checkpoint names its phase, search
 bound and remote cursor, so a resumed run never applies one timeline's cursor
 to another.
@@ -29,9 +29,9 @@ from gallery_dl import exception
 from .encoding import InvalidData
 
 PREFIX = 'twitter-listing-v1:'
-TIMELINES = {'photos': 'user_media_photos', 'videos': 'user_media_videos', 'posts': 'user_original_timeline'}
+TIMELINES = {'media': 'user_media', 'photos': 'user_media_photos', 'videos': 'user_media_videos', 'posts': 'user_original_timeline'}
 SEARCHES = ('search-links', 'search-all')
-ENDPOINTS = {'photos': 'UserPhotoTimeline', 'videos': 'UserVideoTimeline', 'posts': 'UserOriginalsTimeline',
+ENDPOINTS = {'media': 'UserMedia', 'photos': 'UserPhotoTimeline', 'videos': 'UserVideoTimeline', 'posts': 'UserOriginalsTimeline',
              'search-links': 'SearchTimeline', 'search-all': 'SearchTimeline'}
 FIELDS = {'phase', 'cursor', 'bound', 'last', 'floors', 'found'}
 MAX_ID = (1 << 63) - 1
@@ -53,7 +53,7 @@ def timelines(target):
     if target.subcategory == 'media':
         selected = target.groups[1]
         if selected is None:
-            return ('photos', 'videos')
+            return ('media',)
         if selected.startswith('photo'):
             return ('photos',)
         if selected.startswith('video'):
@@ -62,6 +62,21 @@ def timelines(target):
     if target.subcategory in ('tweets', 'timeline'):
         return ('posts',)
     return None
+
+
+def split_media(cursor, phases):
+    """A v10 media checkpoint, saved while photos and videos were separate.
+
+    The combined media timeline has its own cursor and floors, so that listing
+    restarts from its first page, as other replaced endpoints do.
+    """
+    if 'media' not in phases:
+        return False
+    legacy = ('photos', 'videos') + phases[1:]
+    try:
+        return decode(cursor, legacy)['phase'] in legacy
+    except InvalidData:
+        return False
 
 
 def full_history(producer):
@@ -107,12 +122,6 @@ def decode(cursor, phases):
             or encode(value, phases) != cursor):
         raise InvalidData('Invalid Twitter listing checkpoint')
     return value
-
-
-def _has_photo(tweet):
-    legacy = tweet.get('legacy', tweet)
-    media = (legacy.get('extended_entities') or {}).get('media')
-    return isinstance(media, list) and any(isinstance(item, dict) and item.get('type') == 'photo' for item in media)
 
 
 class Listing:
@@ -194,10 +203,7 @@ class Listing:
             yield from iterator
             return
         from . import recent
-        # A post with a photo also appears in the photo timeline. Seen earlier
-        # in this run, or before a resume, it is not the video boundary.
-        boundary = (lambda data: not _has_photo(data)) if phase == 'videos' else None
-        yield from recent.posts(iterator, self.producer, 'twitter', boundary=boundary)
+        yield from recent.posts(iterator, self.producer, 'twitter')
 
     def _search(self):
         api = self.target.api
@@ -265,7 +271,7 @@ def install(target, producer):
     resume = ''
     if saved is not None:
         same = (saved['extractor'], saved['url']) == (category, target.url)
-        legacy = saved['cursor'] and not saved['cursor'].startswith(PREFIX)
+        legacy = saved['cursor'] and (not saved['cursor'].startswith(PREFIX) or (same and split_media(saved['cursor'], phases)))
         if legacy and (same or saved['extractor'] == 'twitter:timeline'):
             # Upstream's combined timeline cursors cannot address these
             # timelines; restart this listing.

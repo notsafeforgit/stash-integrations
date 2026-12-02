@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from .encoding import InvalidData
 
 KEYS = {'extractor', 'url', 'cursor', 'item'}
-TWITTER_LISTINGS = frozenset({'UserPhotoTimeline', 'UserVideoTimeline', 'UserOriginalsTimeline',
+TWITTER_LISTINGS = frozenset({'UserMedia', 'UserPhotoTimeline', 'UserVideoTimeline', 'UserOriginalsTimeline',
                              'UserRepliesTimeline', 'UserRepostsTimeline', 'UserHighlightsTweets',
                              'UserArticlesTweets', 'Likes', 'SearchTimeline',
                              'ListLatestTweetsTimeline', 'Bookmarks'})

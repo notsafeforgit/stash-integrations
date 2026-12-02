@@ -1,8 +1,8 @@
 {
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
-  "execution_contract": "stash-worker-execution-v10",
-  "implementation_sha256": "0832e9701a120384047e4cdd8371cd7deff5a1001aa85e4069838f54ae3f5be9",
-  "decision": "compatible",
-  "reason": "Release 0.6.56 moves the gallery-dl and yt-dlp pins to current upstream and keeps existing meanings. Upstream restored its TwitterTimelineExtractor; a /timeline URL still reads the posts (originals) timeline followed by the history search, as it did while upstream routed /timeline to the tweets extractor. Its listing checkpoints use the existing twitter-listing-v1 format, and only cursors from the upstream combined traversal restart. The timeline subcategory joins tweets in the routine boundary, account-state and profile-dispatch checks. Admissions, request identities, coverage and captures are unchanged. Producer schema 26, execution v10 and capture v1 are unchanged."
+  "execution_contract": "stash-worker-execution-v11",
+  "implementation_sha256": "94133aa53a838de79c20afafdfbcc02732778bcfdbc098030e9bf145c567701a",
+  "decision": "contract-change",
+  "reason": "Execution v11 reads the Twitter media route as upstream's restored combined media timeline (UserMedia) instead of v10's separate photo and video timelines; a filtered media route reads its one timeline. Page checkpoints stay twitter-listing-v1 with the same fields, routine checks stop at the archived boundary and full-history runs search below where the timeline ended. A v10 media checkpoint inside the photo or video phase restarts its listing from the first page without routine boundaries. Deploy with explicit v10-to-v11 upgrades preserving pending windows, captures and archives; completed history is not reopened."
 }

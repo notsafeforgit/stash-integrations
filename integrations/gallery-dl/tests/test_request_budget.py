@@ -15,6 +15,12 @@ import test_producer
 class BudgetTests(unittest.TestCase):
     setUp = test_producer.ProducerTests.setUp
 
+    def test_twitter_listing_endpoints_are_listing_requests(self):
+        for name in ('UserMedia', 'UserPhotoTimeline', 'UserVideoTimeline', 'UserOriginalsTimeline', 'SearchTimeline'):
+            with self.subTest(name=name):
+                self.assertEqual(request_budget.operation(f'https://x.com/i/api/graphql/hash/{name}'), 'listing')
+        self.assertEqual(request_budget.operation('https://x.com/i/api/graphql/hash/UserByRestId'), 'profile')
+
     def test_wait_reuses_one_request_identity_and_does_not_hold_heartbeat_lock(self):
         calls = []
         def request(method, path, body):

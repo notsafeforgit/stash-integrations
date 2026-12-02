@@ -109,49 +109,46 @@ class TwitterListingTests(unittest.TestCase):
 
     def full_history_pages(self):
         return {
-            ('UserPhotoTimeline', None, None): response([tweet(50), tweet(40, 'photo', 'video')], 'p2'),
-            ('UserPhotoTimeline', None, 'p2'): response([tweet(30), tweet(20)]),
-            ('UserVideoTimeline', None, None): response([tweet(60, 'video'), tweet(40, 'photo', 'video')], 'v2'),
-            ('UserVideoTimeline', None, 'v2'): response([tweet(10, 'video')]),
-            ('SearchTimeline', f'from:example max_id:{tid(20)} filter:links', None):
-                response([tweet(20), tweet(5), tweet(3)], search=True),
+            ('UserMedia', None, None): response([tweet(50), tweet(40, 'photo', 'video'), tweet(30)], 'm2'),
+            ('UserMedia', None, 'm2'): response([tweet(20), tweet(10, 'video')]),
+            ('SearchTimeline', f'from:example max_id:{tid(10)} filter:links', None):
+                response([tweet(10), tweet(5), tweet(3)], search=True),
         }
 
-    def test_full_history_reads_each_timeline_then_searches_below_where_both_were_complete(self):
+    def test_full_history_reads_the_media_timeline_then_searches_below_it(self):
         server = Server(self.full_history_pages())
         target = self.target(server)
         rows = list(target.tweets())
-        # The mixed post and the search's inclusive bound repeat earlier posts.
-        self.assertEqual(ids(rows), [tid(n) for n in (50, 40, 30, 20, 60, 10, 5, 3)])
+        # The search's inclusive bound repeats the timeline's last post.
+        self.assertEqual(ids(rows), [tid(n) for n in (50, 40, 30, 20, 10, 5, 3)])
         self.assertEqual(server.calls, [
-            ('UserPhotoTimeline', None, None), ('UserPhotoTimeline', None, 'p2'),
-            ('UserVideoTimeline', None, None), ('UserVideoTimeline', None, 'v2'),
-            # Photos ended at 20 and videos at 10: below 20 neither is complete.
-            ('SearchTimeline', f'from:example max_id:{tid(20)} filter:links', None),
+            ('UserMedia', None, None), ('UserMedia', None, 'm2'),
+            # The media timeline ended at 10, so the search starts there.
+            ('SearchTimeline', f'from:example max_id:{tid(10)} filter:links', None),
             # The next search starts below the oldest result of the last one.
             ('SearchTimeline', f'from:example max_id:{int(tid(3)) - 1} filter:links', None)])
         pages = [decode(page['cursor'], target._native_listing.phases) for page in self.lease.pages if page]
         self.assertEqual(self.lease.pages[0]['cursor'], '')
         self.assertEqual([(p['phase'], p['cursor'], p['bound']) for p in pages], [
-            ('photos', '', None), ('photos', 'p2', None), ('videos', '', None), ('videos', 'v2', None),
-            ('search-links', '', int(tid(20))), ('search-links', '', int(tid(3)) - 1)])
-        self.assertEqual(pages[4]['floors'], {'photos': int(tid(20)), 'videos': int(tid(10))})
+            ('media', '', None), ('media', 'm2', None),
+            ('search-links', '', int(tid(10))), ('search-links', '', int(tid(3)) - 1)])
+        self.assertEqual(pages[2]['floors'], {'media': int(tid(10))})
 
     def test_unfiltered_search_runs_only_when_the_link_search_finds_nothing(self):
         pages = self.full_history_pages()
-        del pages[('SearchTimeline', f'from:example max_id:{tid(20)} filter:links', None)]
-        pages[('SearchTimeline', f'from:example max_id:{tid(20)}', None)] = response([tweet(4)], search=True)
+        del pages[('SearchTimeline', f'from:example max_id:{tid(10)} filter:links', None)]
+        pages[('SearchTimeline', f'from:example max_id:{tid(10)}', None)] = response([tweet(4)], search=True)
         server = Server(pages)
         rows = list(self.target(server).tweets())
         self.assertEqual(ids(rows)[-1], tid(4))
         self.assertEqual([c[1] for c in server.calls if c[0] == 'SearchTimeline'], [
-            f'from:example max_id:{tid(20)} filter:links', f'from:example max_id:{tid(20)}',
+            f'from:example max_id:{tid(10)} filter:links', f'from:example max_id:{tid(10)}',
             f'from:example max_id:{int(tid(4)) - 1}'])
 
     def test_pinned_and_quoted_posts_do_not_move_the_search_start(self):
         config.set(('extractor', 'twitter'), 'pinned', True)
         server = Server({
-            ('UserPhotoTimeline', None, None): response([tweet(50, quoted=1), tweet(30)], pinned=tweet(2)),
+            ('UserMedia', None, None): response([tweet(50, quoted=1), tweet(30)], pinned=tweet(2)),
         })
         target = self.target(server)
         rows = list(target.tweets())
@@ -160,32 +157,43 @@ class TwitterListingTests(unittest.TestCase):
         self.assertEqual([c[1] for c in server.calls if c[0] == 'SearchTimeline'][0],
                          f'from:example max_id:{tid(30)} filter:links')
 
-    def test_resume_continues_the_saved_phase_page_and_its_recorded_floors(self):
-        state = {**initial('videos'), 'cursor': 'v2', 'last': int(tid(40)), 'floors': {'photos': int(tid(20))}}
-        phases = ('photos', 'videos', 'search-links', 'search-all')
+    def test_resume_continues_the_saved_phase_page(self):
+        state = {**initial('media'), 'cursor': 'm2', 'last': int(tid(30))}
+        phases = ('media', 'search-links', 'search-all')
         page = {'extractor': 'twitter:media', 'url': MEDIA, 'cursor': encode(state, phases)}
         producer = self.resumed(page)
         server = Server(self.full_history_pages())
         target = self.target(server, producer=producer)
         rows = list(target.tweets())
-        self.assertEqual(server.calls[0], ('UserVideoTimeline', None, 'v2'))
-        self.assertNotIn('UserPhotoTimeline', [c[0] for c in server.calls])
-        self.assertEqual(ids(rows), [tid(n) for n in (10, 20, 5, 3)])
+        self.assertEqual(server.calls[0], ('UserMedia', None, 'm2'))
+        self.assertNotIn(('UserMedia', None, None), server.calls)
+        self.assertEqual(ids(rows), [tid(n) for n in (20, 10, 5, 3)])
         self.assertFalse(producer.listing_restarted)
 
-    def test_checkpoints_from_the_removed_timeline_endpoints_restart_the_listing(self):
+    def test_checkpoints_from_replaced_timelines_restart_the_listing(self):
+        # v10 read photos and videos separately; their cursors and floors cannot
+        # continue the combined media timeline.
+        split = encode({**initial('videos'), 'cursor': 'v2', 'last': int(tid(40)), 'floors': {'photos': int(tid(20))}},
+                       ('photos', 'videos', 'search-links', 'search-all'))
         for saved in ({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': 'old-UserMedia-cursor'},
+                      {'extractor': 'twitter:media', 'url': MEDIA, 'cursor': split},
                       {'extractor': 'twitter:timeline', 'url': 'https://x.com/id:99/timeline', 'cursor': '2_123/abc'}):
-            with self.subTest(saved=saved['extractor']):
+            with self.subTest(saved=saved['cursor'][:24]):
                 self.lease.pages.clear()
                 producer = self.resumed(saved)
                 server = Server(self.full_history_pages())
                 rows = list(self.target(server, producer=producer).tweets())
                 self.assertTrue(producer.listing_restarted)
                 self.assertIsNone(producer.saved_pagination)
-                self.assertEqual(server.calls[0], ('UserPhotoTimeline', None, None))
+                self.assertEqual(server.calls[0], ('UserMedia', None, None))
                 self.assertEqual(ids(rows)[0], tid(50))
                 self.assertEqual(self.lease.pages[0]['cursor'], '')
+
+    def test_a_corrupt_media_checkpoint_is_still_rejected(self):
+        broken = 'twitter-listing-v1:{"phase":"media"}'
+        producer = self.resumed({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': broken})
+        with self.assertRaises(InvalidData):
+            list(self.target(Server(self.full_history_pages()), producer=producer).tweets())
 
     def test_a_saved_first_page_from_an_earlier_release_still_resumes(self):
         producer = self.resumed({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': ''})
@@ -194,42 +202,37 @@ class TwitterListingTests(unittest.TestCase):
         self.assertFalse(producer.listing_restarted)
         self.assertTrue(producer.pagination_started)
 
-    def test_routine_checks_stop_each_timeline_at_its_own_archived_post(self):
+    def test_routine_checks_stop_the_media_timeline_at_its_archived_post(self):
         self.producer.scan_mode = 'routine'
         server = Server({
-            ('UserPhotoTimeline', None, None): response([tweet(50), tweet(40, 'photo', 'video'), tweet(30)], 'p2'),
-            ('UserVideoTimeline', None, None): response([tweet(60, 'video'), tweet(40, 'photo', 'video'),
-                                                         tweet(35, 'video'), tweet(15, 'video')], 'v2'),
+            ('UserMedia', None, None): response([tweet(50), tweet(40, 'photo', 'video'), tweet(30), tweet(20)], 'm2'),
         })
         target = self.target(server)
-        archived = {tid(30), tid(35)}
         seen = []
         for row in target.tweets():
             seen.append(row['rest_id'])
             self.producer.routine_post_items = 1
-            self.producer.routine_post_archived = row['rest_id'] in archived
-        self.assertEqual(seen, [tid(n) for n in (50, 40, 30, 60, 35)])
-        self.assertEqual([c[0] for c in server.calls], ['UserPhotoTimeline', 'UserVideoTimeline'])
+            self.producer.routine_post_archived = row['rest_id'] == tid(30)
+        self.assertEqual(seen, [tid(n) for n in (50, 40, 30)])
+        self.assertEqual(server.calls, [('UserMedia', None, None)])
 
-    def test_a_routine_video_check_does_not_stop_at_a_post_from_the_photo_timeline(self):
-        self.producer.scan_mode = 'routine'
-        state = initial('videos')
-        page = {'extractor': 'twitter:media', 'url': MEDIA, 'cursor': encode(state, ('photos', 'videos'))}
-        producer = self.resumed(page)
-        producer.scan_mode = 'routine'
-        server = Server({('UserVideoTimeline', None, None): response(
-            [tweet(60, 'video'), tweet(40, 'photo', 'video'), tweet(35, 'video'), tweet(15, 'video')])})
-        seen = []
-        for row in self.target(server, producer=producer).tweets():
-            seen.append(row['rest_id'])
-            producer.routine_post_items = 1
-            producer.routine_post_archived = row['rest_id'] in {tid(40), tid(35)}
-        self.assertEqual(seen, [tid(n) for n in (60, 40, 35)])
+    def test_a_filtered_media_route_reads_only_its_timeline(self):
+        for selected, endpoint in (('photos', 'UserPhotoTimeline'), ('videos', 'UserVideoTimeline')):
+            with self.subTest(selected=selected):
+                self.producer.scan_mode = 'routine'
+                server = Server({(endpoint, None, None): response([tweet(60, 'video'), tweet(35, 'video'), tweet(15, 'video')])})
+                seen = []
+                for row in self.target(server, f'{MEDIA}?filter={selected}').tweets():
+                    seen.append(row['rest_id'])
+                    self.producer.routine_post_items = 1
+                    self.producer.routine_post_archived = row['rest_id'] == tid(35)
+                self.assertEqual(seen, [tid(60), tid(35)])
+                self.assertEqual(server.calls, [(endpoint, None, None)])
 
     def test_restarted_routine_listing_does_not_stop_at_archived_posts(self):
         producer = self.resumed({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': 'old-UserMedia-cursor'})
         producer.scan_mode = 'routine'
-        server = Server({('UserPhotoTimeline', None, None): response([tweet(50), tweet(30), tweet(20)])})
+        server = Server({('UserMedia', None, None): response([tweet(50), tweet(30), tweet(20)])})
         seen = []
         for row in self.target(server, producer=producer).tweets():
             seen.append(row['rest_id'])
@@ -256,7 +259,7 @@ class TwitterListingTests(unittest.TestCase):
         # Once the account accepts this viewer, the same import runs in full.
         user['relationship_perspectives']['following'] = True
         server = Server(self.full_history_pages())
-        self.assertEqual(len(list(self.target(server, user=user).tweets())), 8)
+        self.assertEqual(len(list(self.target(server, user=user).tweets())), 7)
 
     def test_an_empty_public_account_still_searches_without_a_bound(self):
         server = Server({})
