@@ -173,10 +173,15 @@ class TwitterListingTests(unittest.TestCase):
     def test_checkpoints_from_replaced_timelines_restart_the_listing(self):
         # v10 read photos and videos separately; their cursors and floors cannot
         # continue the combined media timeline.
+        legacy = ('photos', 'videos', 'search-links', 'search-all')
         split = encode({**initial('videos'), 'cursor': 'v2', 'last': int(tid(40)), 'floors': {'photos': int(tid(20))}},
-                       ('photos', 'videos', 'search-links', 'search-all'))
+                       legacy)
+        # A v10 history search below both timelines.
+        searching = encode({**initial('search-links'), 'cursor': 's2', 'bound': int(tid(15)), 'found': True,
+                            'floors': {'photos': int(tid(20)), 'videos': int(tid(15))}}, legacy)
         for saved in ({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': 'old-UserMedia-cursor'},
                       {'extractor': 'twitter:media', 'url': MEDIA, 'cursor': split},
+                      {'extractor': 'twitter:media', 'url': MEDIA, 'cursor': searching},
                       {'extractor': 'twitter:timeline', 'url': 'https://x.com/id:99/timeline', 'cursor': '2_123/abc'}):
             with self.subTest(saved=saved['cursor'][:24]):
                 self.lease.pages.clear()
@@ -188,6 +193,19 @@ class TwitterListingTests(unittest.TestCase):
                 self.assertEqual(server.calls[0], ('UserMedia', None, None))
                 self.assertEqual(ids(rows)[0], tid(50))
                 self.assertEqual(self.lease.pages[0]['cursor'], '')
+
+    def test_a_search_below_empty_timelines_resumes(self):
+        # Without floors this checkpoint also fits the v10 layout; it must
+        # resume rather than restart on every turn.
+        phases = ('media', 'search-links', 'search-all')
+        state = {**initial('search-links'), 'cursor': 's2'}
+        producer = self.resumed({'extractor': 'twitter:media', 'url': MEDIA, 'cursor': encode(state, phases)})
+        server = Server({('SearchTimeline', 'from:example filter:links', 's2'): response([tweet(5)], search=True)})
+        rows = list(self.target(server, producer=producer).tweets())
+        self.assertFalse(producer.listing_restarted)
+        self.assertEqual(server.calls[0], ('SearchTimeline', 'from:example filter:links', 's2'))
+        self.assertNotIn(('UserMedia', None, None), server.calls)
+        self.assertEqual(ids(rows), [tid(5)])
 
     def test_a_corrupt_media_checkpoint_is_still_rejected(self):
         broken = 'twitter-listing-v1:{"phase":"media"}'

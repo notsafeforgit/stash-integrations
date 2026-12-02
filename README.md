@@ -290,3 +290,8 @@ unchanged. A v10 media checkpoint saved inside the photo or video timeline
 restarts that listing from the first page. Queued work needs explicit
 v10-to-v11 policy upgrades at deployment. Producer outbox schema 26 and capture
 v1 are unchanged.
+
+Release v0.6.58 repairs v11's handling of a v10 checkpoint saved inside the
+history search: it restarts the listing from the first page instead of being
+rejected. Execution contract v11, producer outbox schema 26 and capture v1 are
+unchanged, so queued work needs no policy upgrade.

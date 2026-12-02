@@ -68,13 +68,22 @@ def split_media(cursor, phases):
     """A v10 media checkpoint, saved while photos and videos were separate.
 
     The combined media timeline has its own cursor and floors, so that listing
-    restarts from its first page, as other replaced endpoints do.
+    restarts from its first page, as other replaced endpoints do. This is
+    checked before any history search is added, and a v10 checkpoint may
+    already be in a search phase, so both layouts include the searches. A
+    checkpoint that this release can resume, such as a search below empty
+    timelines, is never treated as replaced.
     """
     if 'media' not in phases:
         return False
-    legacy = ('photos', 'videos') + phases[1:]
     try:
-        return decode(cursor, legacy)['phase'] in legacy
+        decode(cursor, ('media',) + SEARCHES)
+        return False
+    except InvalidData:
+        pass
+    try:
+        decode(cursor, ('photos', 'videos') + SEARCHES)
+        return True
     except InvalidData:
         return False
 

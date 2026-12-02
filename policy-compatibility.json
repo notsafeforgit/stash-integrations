@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v11",
-  "implementation_sha256": "94133aa53a838de79c20afafdfbcc02732778bcfdbc098030e9bf145c567701a",
-  "decision": "contract-change",
-  "reason": "Execution v11 reads the Twitter media route as upstream's restored combined media timeline (UserMedia) instead of v10's separate photo and video timelines; a filtered media route reads its one timeline. Page checkpoints stay twitter-listing-v1 with the same fields, routine checks stop at the archived boundary and full-history runs search below where the timeline ended. A v10 media checkpoint inside the photo or video phase restarts its listing from the first page without routine boundaries. Deploy with explicit v10-to-v11 upgrades preserving pending windows, captures and archives; completed history is not reopened."
+  "implementation_sha256": "aac672130f874c13e25f6aab99bec5af18a8b7bf2c82625b9d9d7609308ae3d1",
+  "decision": "compatible",
+  "reason": "Repairs v11's handling of v10 checkpoints: one saved inside the history search (after both photo and video timelines) was checked against the media phases before the searches were added, failed to decode and was rejected instead of restarting its listing. Such a checkpoint now restarts from the first page like other v10 media checkpoints; a v11 checkpoint, including a search below empty timelines, still resumes. Contract v11 semantics, admitted commands and coverage are unchanged."
 }
