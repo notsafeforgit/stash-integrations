@@ -272,3 +272,12 @@ and the next pass resumes from its journal. A pass had outlasted its unit's
 15-minute start timeout while a dedupe pass read the library and Stash's folder
 listings slowed. Producer outbox schema 26, execution contract v10 and capture v1
 are unchanged.
+
+Release v0.6.56 moves the downloader pins to current upstream (gallery-dl
+1.32.22-dev at `68dfaeed`, yt-dlp 2026.11.23 at `a9308819`). Upstream restored its combined
+Twitter `/timeline` extractor; a `/timeline` URL still reads the posts timeline
+and then searches, as it did while that route was removed, and keeps its own
+listing checkpoints. Leakgallery now fetches an app token before listing.
+Workers had rejected the new upstream commits since 2026-11-29 because these two
+fixture tests failed. Producer outbox schema 26, execution contract v10 and
+capture v1 are unchanged.

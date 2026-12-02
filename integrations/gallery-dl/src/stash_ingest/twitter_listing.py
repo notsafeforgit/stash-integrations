@@ -1,8 +1,10 @@
 """Resumable Twitter profile listings and the one-time available-history search.
 
-gallery-dl now reads a profile's media tab as two timelines, all photos and
-then all videos, and it no longer has the combined timeline/search traversal.
-Here a media or posts extractor becomes an ordered list of phases. Each phase
+gallery-dl reads a profile's media tab as two timelines, all photos and then
+all videos. Its combined timeline/search traversal (`/timeline`) was removed
+and later restored; a `/timeline` URL here keeps the posts listing it was given
+while the traversal was gone. A media, posts or timeline extractor becomes an
+ordered list of phases. Each phase
 is one gallery-dl pagination call. A page checkpoint names its phase, search
 bound and remote cursor, so a resumed run never applies one timeline's cursor
 to another.
@@ -57,7 +59,7 @@ def timelines(target):
         if selected.startswith('video'):
             return ('videos',)
         return None  # Upstream reports the invalid filter.
-    if target.subcategory == 'tweets':
+    if target.subcategory in ('tweets', 'timeline'):
         return ('posts',)
     return None
 
@@ -263,9 +265,10 @@ def install(target, producer):
     resume = ''
     if saved is not None:
         same = (saved['extractor'], saved['url']) == (category, target.url)
-        if saved['extractor'] == 'twitter:timeline' or (same and saved['cursor'] and not saved['cursor'].startswith(PREFIX)):
-            # Upstream removed the combined timeline and replaced its endpoints.
-            # Its cursors cannot address these timelines; restart this listing.
+        legacy = saved['cursor'] and not saved['cursor'].startswith(PREFIX)
+        if legacy and (same or saved['extractor'] == 'twitter:timeline'):
+            # Upstream's combined timeline cursors cannot address these
+            # timelines; restart this listing.
             producer.restart_listing()
         elif same:
             resume = saved['cursor']

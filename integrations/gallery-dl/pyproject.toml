@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stash-ingest"
-version = "0.6.55"
+version = "0.6.56"
 description = "Durable gallery-dl producer for the native Stash ingestion API"
 requires-python = ">=3.12"
 
 [project.optional-dependencies]
 gallery = [
-  "gallery-dl @ git+https://codeberg.org/mikf/gallery-dl.git@c3249c9f0d7bda3e097262389e0c1c4bb42d7181",
-  "yt-dlp[curl-cffi] @ git+https://github.com/yt-dlp/yt-dlp.git@897341241f2bfb2439fe0367f4c7c9ccd29a3828",
+  "gallery-dl @ git+https://codeberg.org/mikf/gallery-dl.git@68dfaeed231411dc22462c1cea5228c42ef6059d",
+  "yt-dlp[curl-cffi] @ git+https://github.com/yt-dlp/yt-dlp.git@a93088192c70b7c3238d2c7a5f7d786d85aebe59",
 ]
 
 [project.scripts]

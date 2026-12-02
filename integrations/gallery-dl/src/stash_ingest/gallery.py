@@ -191,7 +191,7 @@ def atomic_text(path, encoding="utf-8", newline=None):
             os.unlink(temporary)
 
 
-TWITTER_COLLECTIONS = ("TwitterTweetsExtractor", "TwitterMediaExtractor", "TwitterWithRepliesExtractor",
+TWITTER_COLLECTIONS = ("TwitterTweetsExtractor", "TwitterTimelineExtractor", "TwitterMediaExtractor", "TwitterWithRepliesExtractor",
                        "TwitterRepostsExtractor", "TwitterHighlightsExtractor", "TwitterLikesExtractor")
 
 

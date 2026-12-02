@@ -92,7 +92,8 @@ class TwitterListingTests(unittest.TestCase):
         self.addCleanup(config.clear)
 
     def target(self, server, url=MEDIA, *, user=None, producer=None):
-        target = (twitter.TwitterTweetsExtractor if '/timeline' in url or url.endswith('/tweets')
+        target = (twitter.TwitterTimelineExtractor if '/timeline' in url
+                  else twitter.TwitterTweetsExtractor if url.endswith(('/tweets', '/posts'))
                   else twitter.TwitterMediaExtractor).from_url(url)
         target.initialize()
         assign.target = target
@@ -263,12 +264,27 @@ class TwitterListingTests(unittest.TestCase):
         self.assertEqual([c[1] for c in server.calls if c[0] == 'SearchTimeline'],
                          ['from:example filter:links', 'from:example'])
 
-    def test_posts_route_and_the_removed_timeline_url_search_after_the_posts_timeline(self):
-        server = Server({('UserOriginalsTimeline', None, None): response([tweet(50), tweet(30)])})
-        target = self.target(server, 'https://x.com/id:99/timeline')
-        self.assertEqual(target.subcategory, 'tweets')
-        list(target.tweets())
-        self.assertEqual(server.calls[1], ('SearchTimeline', f'from:example max_id:{tid(30)} filter:links', None))
+    def test_posts_route_and_the_timeline_url_search_after_the_posts_timeline(self):
+        # Upstream restored its own /timeline traversal. A /timeline URL keeps
+        # the posts listing it meant while that traversal was removed.
+        for url in ('https://x.com/id:99/posts', 'https://x.com/id:99/timeline'):
+            with self.subTest(url=url):
+                server = Server({('UserOriginalsTimeline', None, None): response([tweet(50), tweet(30)])})
+                target = self.target(server, url)
+                self.assertEqual(target.subcategory, 'tweets' if url.endswith('/posts') else 'timeline')
+                list(target.tweets())
+                self.assertEqual(server.calls[0][0], 'UserOriginalsTimeline')
+                self.assertEqual(server.calls[1], ('SearchTimeline', f'from:example max_id:{tid(30)} filter:links', None))
+
+    def test_a_timeline_url_resumes_its_own_listing_checkpoint(self):
+        url = 'https://x.com/id:99/timeline'
+        phases = ('posts', 'search-links', 'search-all')
+        state = {**initial('posts'), 'cursor': 'p2', 'last': int(tid(40))}
+        producer = self.resumed({'extractor': 'twitter:timeline', 'url': url, 'cursor': encode(state, phases)})
+        server = Server({('UserOriginalsTimeline', None, 'p2'): response([tweet(30)])})
+        list(self.target(server, url, producer=producer).tweets())
+        self.assertFalse(producer.listing_restarted)
+        self.assertEqual(server.calls[0], ('UserOriginalsTimeline', None, 'p2'))
 
     def test_checkpoint_format_is_canonical_and_bound_to_its_phases(self):
         phases = ('photos', 'videos', 'search-links', 'search-all')

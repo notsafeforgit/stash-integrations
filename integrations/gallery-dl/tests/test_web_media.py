@@ -128,9 +128,13 @@ class WebMediaGalleryTests(unittest.TestCase):
     def test_leakgallery_failed_next_page_cannot_complete_the_scan(self):
         self.lease.run['target_url'] = 'https://leakgallery.com/creator'
         records = [{'id': 123, 'file_path': 'content/creator/watermark_one.jpg'}]
-        with patch.object(LeakgalleryUserExtractor, 'request_json', side_effect=[records, RuntimeError('fixture page failure')]):
+        # Upstream reads an app token from the home page before listing.
+        home = SimpleNamespace(text='<script>{"APP_TOKEN":"fixture-token"}</script>')
+        with patch.object(LeakgalleryUserExtractor, 'request', return_value=home), \
+                patch.object(LeakgalleryUserExtractor, 'request_json', side_effect=[records, RuntimeError('fixture page failure')]) as listing:
             task = self.task(fixture=LeakgalleryUserExtractor)
             with self.assertRaises(SourceFailure):
                 task.run()
         self.assertEqual(self.producer.source_failure.code, 'extraction_failed')
         self.assertEqual(len(self.events(kinds=('file.completed',))), 1)
+        self.assertEqual(listing.call_args_list[0].kwargs['headers'], {'X-App-Token': 'fixture-token'})

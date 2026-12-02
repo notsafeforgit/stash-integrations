@@ -7,7 +7,7 @@ def chronological(target, producer):
     if producer.scan_mode != 'routine':
         return False
     if target.category == 'twitter':
-        return target.subcategory in ('media', 'tweets')
+        return target.subcategory in ('media', 'tweets', 'timeline')
     if target.category == 'reddit':
         return (target.subcategory in ('user', 'user-submitted', 'subreddit', 'subreddit-new', 'home-search', 'subreddit-search')
                 and parse_qs(urlsplit(target.url).query).get('sort', ['new'] if target.subcategory in ('user', 'user-submitted', 'subreddit-new') else []) == ['new'])

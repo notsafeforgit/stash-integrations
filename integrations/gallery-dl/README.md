@@ -292,8 +292,10 @@ highlights or likes collection. That routing message has no publication date;
 the child applies the original window to each actual tweet. This exception only
 accepts the pinned profile dispatcher's post-collection routes, not undated
 tweets, profile pictures or unrelated child extractors. gallery-dl 1.32.20
-removed the combined `timeline` route; an `include` that still names it routes
-to the timeline selected by `timeline.strategy` (normally `media`). A profile
+removed the combined `timeline` route and a later upstream commit restored it;
+an `include` that names it still routes to the timeline selected by
+`timeline.strategy` (normally `media`), and a `/timeline` URL keeps the posts
+listing it meant while the route was gone. A profile
 whose `include` selects no route fails as `source_rejected` instead of
 completing without reading anything.
 
