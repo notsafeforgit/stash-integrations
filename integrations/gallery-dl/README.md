@@ -272,6 +272,9 @@ cooldown, without consuming failure attempts or imposing failure backoff.
 Source rate limits and request timeouts stop gallery-dl's immediate HTTP retries.
 Controlled extraction, authentication and access errors identify the service
 that failed, including linked extractors. Applicable cooldowns affect that service.
+An X redirect to its `/account/access` verification page or a login page is
+reported as `challenge` or `authentication`, not as the missing or private
+account that X's later responses would otherwise suggest.
 An individual media download failure does not become a website-wide outage, and
 intentional archive/window stops retain their normal semantics. Failed ownership
 checks take precedence over source error reporting. A lost finish acknowledgement

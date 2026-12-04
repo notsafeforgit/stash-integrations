@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import types
 from contextlib import contextmanager
+from urllib.parse import urljoin, urlsplit
 import requests
 
 from gallery_dl import config, exception, job, text, version
@@ -208,8 +209,37 @@ def twitter_collection_queue(extractor, url, data):
             and child in allowed and child.from_url(url) is not None)
 
 
+TWITTER_LOGIN_PATHS = frozenset({"/login", "/i/flow/login"})
+
+
+def twitter_session(extractor):
+    """Report X's login and verification redirects as session failures.
+
+    gallery-dl only warns about them, and X then answers the profile lookup as
+    if the account were missing, which Stash would recheck only after 30 days.
+    """
+    request = getattr(extractor, "request", None)
+    if request is None or getattr(request, "stash_twitter_session", None) is True:
+        return
+
+    def checked(url, *args, **kwargs):
+        response = request(url, *args, **kwargs)
+        for step in (*(getattr(response, "history", None) or ()), response):
+            location = step.headers.get("Location") if 300 <= step.status_code < 400 else None
+            path = urlsplit(urljoin(step.url, location) if location else step.url).path.rstrip("/")
+            if path == "/account/access" or path.startswith("/account/access/"):
+                raise exception.ChallengeError("X account verification required", step)
+            if path in TWITTER_LOGIN_PATHS:
+                raise exception.AuthenticationError("X login session expired; update its cookies")
+        return response
+
+    checked.stash_twitter_session = True
+    extractor.request = checked
+
+
 def twitter_evidence(extractor):
     """Keep original membership before gallery-dl turns videos into previews."""
+    twitter_session(extractor)
     if not all(hasattr(extractor, name) for name in ("_extract_files", "_extract_media_source", "_transform_tweet")):
         return
     extract_files, transform, media_source = extractor._extract_files, extractor._transform_tweet, extractor._extract_media_source

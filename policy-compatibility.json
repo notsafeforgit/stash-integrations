@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v11",
-  "implementation_sha256": "aac672130f874c13e25f6aab99bec5af18a8b7bf2c82625b9d9d7609308ae3d1",
+  "implementation_sha256": "5e1aec1b004faf1a31ee99dfe46c19e4949c4fb9d050d95270042360b9d70df0",
   "decision": "compatible",
-  "reason": "Repairs v11's handling of v10 checkpoints: one saved inside the history search (after both photo and video timelines) was checked against the media phases before the searches were added, failed to decode and was rejected instead of restarting its listing. Such a checkpoint now restarts from the first page like other v10 media checkpoints; a v11 checkpoint, including a search below empty timelines, still resumes. Contract v11 semantics, admitted commands and coverage are unchanged."
+  "reason": "Release 0.6.59 only changes how an X session failure is reported: when X redirects the extractor to its /account/access verification page or a login page, the run reports challenge or authentication instead of the not_found or access_denied that X's later responses produced. Stash then pauses Twitter and defers that run for review rather than treating each account as missing for 30 days. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
 }
