@@ -180,6 +180,38 @@ class HistoryTests(HistoryFixture):
         self.assertEqual(before, [tuple(r) for r in self.box.db.execute('SELECT * FROM events')])
         self.assertEqual(proofs, [tuple(r) for r in self.box.db.execute('SELECT * FROM retired_event_runs')])
 
+    def test_retired_run_survives_operational_history_pruning_while_rejecting_tampering(self):
+        source = capture()
+        child = file_event(source)
+        self.accept(source)
+        self.accept(child)
+        self.assertEqual(apply(self.box, self.plan()), 2)
+
+        # Tampering with an unpruned retired run must still fail.
+        self.native.execute("UPDATE ingest_receipts SET result='{}' WHERE event_uuid=?", (source['event_uuid'],))
+        self.native.commit()
+        with self.assertRaisesRegex(InvalidData, 'Existing retirement proof no longer matches'):
+            self.plan()
+        self.native.execute("UPDATE ingest_receipts SET result=? WHERE event_uuid=?",
+                            (json.dumps(self.receipts[source['event_uuid']]['result']), source['event_uuid']))
+        self.native.commit()
+
+        # Partial pruning (e.g. operational receipt removed while another receipt remains) passes.
+        self.native.execute("DELETE FROM ingest_receipts WHERE event_uuid=?", (child['event_uuid'],))
+        self.native.commit()
+        self.assertEqual(self.plan()['runs'], [])
+
+        # Full pruning of all receipts for an already-retired terminal run passes.
+        self.native.execute("DELETE FROM ingest_receipts")
+        self.native.commit()
+        self.assertEqual(self.plan()['runs'], [])
+
+        # Reopening or altering the terminal source_run row must still fail.
+        self.native.execute("UPDATE source_runs SET state='running' WHERE uuid=?", (RUN,))
+        self.native.commit()
+        with self.assertRaisesRegex(InvalidData, 'Existing retirement proof no longer matches'):
+            self.plan()
+
 
 if __name__ == '__main__':
     unittest.main()

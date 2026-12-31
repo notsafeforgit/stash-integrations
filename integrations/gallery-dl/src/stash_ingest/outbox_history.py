@@ -133,9 +133,19 @@ def inspect(queue, library, endpoint, *, keep_days=1, now=None):
     for run_uuid, proof in retired.items():
         run = runs.get(run_uuid)
         if (run is None or (run["state"], run["revision"], run["updated_at_ms"])
-                != (proof["state"], proof["revision"], proof["closed_at_ms"])
-                or native.get(run_uuid) != {k: proof[k] for k in ("receipt_count", "receipts_sha256")}):
+                != (proof["state"], proof["revision"], proof["closed_at_ms"])):
             raise InvalidData("Existing retirement proof no longer matches the native library")
+        observed = native.get(run_uuid)
+        if observed is not None:
+            # Stash's operational history retention may prune terminal operational
+            # receipts while retaining source_runs and account.profile receipts.
+            # Reject unexpected extra receipts or changed hashes when all receipts
+            # are still present.
+            if observed["receipt_count"] > proof["receipt_count"]:
+                raise InvalidData("Existing retirement proof no longer matches the native library")
+            if (observed["receipt_count"] == proof["receipt_count"]
+                    and observed["receipts_sha256"] != proof["receipts_sha256"]):
+                raise InvalidData("Existing retirement proof no longer matches the native library")
     plans, mismatches = [], []
     # A single ordered scan also handles previews of pre-migration databases,
     # which do not yet have the run index. Never scan the whole queue per run.
@@ -146,15 +156,20 @@ def inspect(queue, library, endpoint, *, keep_days=1, now=None):
             continue
         candidate = candidates[run_uuid]
         digest, count, receipt_bytes = hashlib.sha256(), 0, 0
+        missing_compact = False
         for row in records:
             from .receipt_proofs import is_compact, native_record, retained_record
             server = None
             if is_compact(row["receipt"]):
                 if queue.execute("PRAGMA user_version").fetchone()[0] < 25:
                     raise InvalidData("Compact acknowledgement requires producer schema 25")
-                server = native_record(library.execute(
+                raw_server = library.execute(
                     "SELECT * FROM ingest_receipts WHERE producer_uuid=? AND event_uuid=?",
-                    (producer, row["event_uuid"])).fetchone())
+                    (producer, row["event_uuid"])).fetchone()
+                if raw_server is None:
+                    missing_compact = True
+                    break
+                server = native_record(raw_server)
             saved = retained_record(row, producer, server)
             if row["parent_uuid"] is not None:
                 parent = queue.execute("SELECT run_uuid,seq,state FROM events WHERE event_uuid=?", (row["parent_uuid"],)).fetchone()
@@ -163,6 +178,10 @@ def inspect(queue, library, endpoint, *, keep_days=1, now=None):
             digest.update(encode(saved, 65536) + b"\n")
             count += 1
             receipt_bytes += len(row["receipt"])
+        if missing_compact:
+            mismatches.append(run_uuid)
+            protected += candidate["count"]
+            continue
         proof = {"receipt_count": count, "receipts_sha256": digest.hexdigest()}
         if count != candidate["count"] or native.get(run_uuid) != proof:
             mismatches.append(run_uuid)

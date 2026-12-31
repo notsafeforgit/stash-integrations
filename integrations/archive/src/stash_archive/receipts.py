@@ -21,6 +21,8 @@ MAX_EVENT = 5 << 20
 MAX_RECEIPT = 65536
 COMMON = ("event_uuid", "collection_uuid", "collection_revision", "root_uuid", "run_uuid", "kind")
 OPTIONAL = ("post_uuid", "capture_uuid", "job_uuid")
+PRUNABLE_RECEIPT_KINDS = frozenset({"source.capture", "file.completed", "attachment.download"})
+PRUNE_MIN_AGE_MS = 29 * 86400 * 1000
 
 
 def identifier(value):
@@ -121,6 +123,33 @@ def verify_ingestion_receipts(library, outboxes, expected_origin):
         raise InvalidArchive("Receipt verification requires held read-only snapshot transactions")
     if library.execute("SELECT lineage FROM native_schema WHERE singleton=1").fetchall() != [(FORMAT,)]:
         raise InvalidArchive("Foreign native snapshot")
+    has_source_runs = library.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='source_runs'"
+    ).fetchone() is not None
+    latest_run_ms = (
+        library.execute("SELECT max(updated_at_ms) FROM source_runs").fetchone()[0]
+        if has_source_runs else None
+    )
+    prunable_run_cache = {}
+
+    def is_pruned_terminal_run(run_uuid):
+        if not has_source_runs or latest_run_ms is None:
+            return False
+        cached = prunable_run_cache.get(run_uuid)
+        if cached is not None:
+            return cached
+        run_row = library.execute(
+            "SELECT state, updated_at_ms FROM source_runs WHERE uuid=?", (run_uuid,)
+        ).fetchone()
+        ok = (
+            run_row is not None
+            and run_row[0] in ("succeeded", "cancelled")
+            and isinstance(run_row[1], int)
+            and latest_run_ms - run_row[1] >= PRUNE_MIN_AGE_MS
+        )
+        prunable_run_cache[run_uuid] = ok
+        return ok
+
     reports, producers = [], set()
     for queue in outboxes:
         if (queue.execute("PRAGMA application_id").fetchone()[0] != 0x5354494F
@@ -173,11 +202,23 @@ def verify_ingestion_receipts(library, outboxes, expected_origin):
                 raise InvalidArchive("Duplicate native event receipt")
             event = None
             if row["state"] == "acknowledged":
-                if server is None:
-                    raise InvalidArchive("Acknowledged producer event is missing from the native snapshot")
                 if row["body"] is not None:
                     raise InvalidArchive("Acknowledged event still has an unexpected payload")
-                if isinstance(row["receipt"], bytes) and row["receipt"].startswith(b"\x00SAR\x01"):
+                if server is None:
+                    if row["kind"] not in PRUNABLE_RECEIPT_KINDS or not is_pruned_terminal_run(row["run_uuid"]):
+                        raise InvalidArchive("Acknowledged producer event is missing from the native snapshot")
+                    if isinstance(row["receipt"], bytes) and row["receipt"].startswith(b"\x00SAR\x01"):
+                        if queue.execute("PRAGMA user_version").fetchone()[0] < 25 or len(row["receipt"]) != 37:
+                            raise InvalidArchive("Compact acknowledgement differs from its native receipt or schema")
+                        evidence = {"receipt_sha256": row["receipt"][5:].hex()}
+                    else:
+                        retained = checked_json(row["receipt"], MAX_RECEIPT)
+                        expected = {name: row[name] for name in COMMON}
+                        expected.update(producer_uuid=producer, sha256=row["sha256"])
+                        if json_bytes({key: retained.get(key) for key in expected}) != json_bytes(expected):
+                            raise InvalidArchive("Retained acknowledgement does not match its event")
+                        evidence = {"receipt": retained}
+                elif isinstance(row["receipt"], bytes) and row["receipt"].startswith(b"\x00SAR\x01"):
                     from .outbox_history import verify_compact_receipt
                     matching_receipt(row, producer, server)
                     verify_compact_receipt(server, row["receipt"], queue.execute("PRAGMA user_version").fetchone()[0])
@@ -206,7 +247,7 @@ def verify_ingestion_receipts(library, outboxes, expected_origin):
                     matching_receipt(row, producer, server)
                     counts["accepted_unacknowledged"] += 1
                 evidence = {"payload_sha256": row["sha256"]}
-            if row["kind"] == "attachment.download":
+            if row["kind"] == "attachment.download" and (server is not None or event is not None):
                 from .download_receipts import verify_download_report
                 verify_download_report(library, queue, producer, row, event, server)
             elif row['kind'] == 'account.profile':
