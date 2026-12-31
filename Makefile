@@ -5,7 +5,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 .PHONY: setup test test-producer test-archive test-library test-tools build
 setup:
 	$(UV) venv --allow-existing --python python3 .venv
-	$(UV) pip install --python $(PYTHON) './integrations/gallery-dl[gallery]' ./integrations/archive ./integrations/library
+	$(PYTHON) -I -B scripts/uv_pip_install.py --uv $(UV) --python $(PYTHON) -- './integrations/gallery-dl[gallery]' ./integrations/archive ./integrations/library
 	$(PYTHON) -I -B scripts/verify_producer_install.py
 
 test: validate-ci test-producer test-archive test-library test-tools
