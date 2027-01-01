@@ -237,9 +237,73 @@ def twitter_session(extractor):
     extractor.request = checked
 
 
+def _twitter_website_url(user):
+    """Extract and expand a Twitter/X profile's dedicated website URL.
+
+    Upstream gallery-dl checks plural ``user.get("websites")`` instead of X's
+    singular ``user["website"]`` and does not expand t.co links from
+    ``profile_bio.entities.url.urls``.
+    """
+    if not isinstance(user, dict):
+        return None
+    expansions = {}
+    first_expanded = None
+    containers = (
+        user["profile_bio"].get("entities") if isinstance(user.get("profile_bio"), dict) else None,
+        user.get("entities"),
+        user["legacy"].get("entities") if isinstance(user.get("legacy"), dict) else None,
+    )
+    for entities in containers:
+        if not isinstance(entities, dict):
+            continue
+        section = entities.get("url")
+        items = section.get("urls") if isinstance(section, dict) else None
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            expanded = item.get("expanded_url")
+            short = item.get("url")
+            if isinstance(expanded, str) and expanded.strip():
+                expanded = expanded.strip()
+                if first_expanded is None:
+                    first_expanded = expanded
+                if isinstance(short, str) and short.strip():
+                    expansions[short.strip()] = expanded
+    raw = None
+    for candidate in (
+        user["website"].get("url") if isinstance(user.get("website"), dict) else None,
+        user["websites"].get("url") if isinstance(user.get("websites"), dict) else None,
+        user.get("url"),
+        user["legacy"].get("url") if isinstance(user.get("legacy"), dict) else None,
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            raw = candidate.strip()
+            break
+    if raw and raw in expansions:
+        return expansions[raw]
+    if first_expanded:
+        return first_expanded
+    return raw
+
+
 def twitter_evidence(extractor):
     """Keep original membership before gallery-dl turns videos into previews."""
     twitter_session(extractor)
+    transform_user = getattr(extractor, "_transform_user", None)
+    if transform_user is not None and getattr(transform_user, "stash_twitter_user", None) is not True:
+        def user_profile(self, user):
+            udata = transform_user(user)
+            if isinstance(udata, dict) and isinstance(user, dict):
+                website = _twitter_website_url(user)
+                current = udata.get("url")
+                if website and (not current or (isinstance(current, str) and urlsplit(current).hostname in ("t.co", "www.t.co"))):
+                    udata["url"] = website
+            return udata
+
+        user_profile.stash_twitter_user = True
+        extractor._transform_user = types.MethodType(user_profile, extractor)
     if not all(hasattr(extractor, name) for name in ("_extract_files", "_extract_media_source", "_transform_tweet")):
         return
     extract_files, transform, media_source = extractor._extract_files, extractor._transform_tweet, extractor._extract_media_source

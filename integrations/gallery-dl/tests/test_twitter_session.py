@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from gallery_dl import exception
 from gallery_dl.extractor.utils.twitter_transaction_id import ClientTransaction
 
-from stash_ingest.gallery import NativeDownloadJob, twitter_session
+from stash_ingest.gallery import NativeDownloadJob, twitter_evidence, twitter_session
 from stash_ingest.runs import SourceFailure
 
 
@@ -72,6 +72,64 @@ class TwitterSessionTests(unittest.TestCase):
         self.assertIs(target.request, wrapped)
         target.request("https://x.com/")
         original.assert_called_once_with("https://x.com/")
+
+    def test_twitter_evidence_recovers_expanded_website_from_profile_bio(self):
+        class FakeTwitterExtractor:
+            def __init__(self):
+                self._user_cache = {}
+                self.request = Mock(return_value=response("https://x.com/"))
+
+            def _transform_user(self, user):
+                # Mirrors upstream gallery-dl checking plural "websites" and omitting url
+                return {"id": int(user["rest_id"]), "name": user["core"]["screen_name"], "description": "Bio"}
+
+        user = {
+            "rest_id": "1975428019092406272",
+            "core": {"screen_name": "sipjasminetea"},
+            "website": {"url": "https://t.co/qiRTbqfZfa"},
+            "profile_bio": {
+                "description": "New parody account",
+                "entities": {
+                    "description": {},
+                    "url": {
+                        "urls": [{
+                            "url": "https://t.co/qiRTbqfZfa",
+                            "expanded_url": "https://link.me/jasmineteaa",
+                        }]
+                    },
+                },
+            },
+        }
+        target = FakeTwitterExtractor()
+        twitter_evidence(target)
+        wrapped = target._transform_user
+        twitter_evidence(target)
+        self.assertIs(target._transform_user, wrapped)
+        self.assertEqual("https://link.me/jasmineteaa", target._transform_user(user)["url"])
+
+    def test_twitter_evidence_expands_legacy_tco_website_url(self):
+        class FakeLegacyExtractor:
+            def __init__(self):
+                self.request = Mock(return_value=response("https://x.com/"))
+
+            def _transform_user(self, user):
+                return {"id": 123, "name": "example", "url": "https://t.co/short123"}
+
+        user = {
+            "id_str": "123",
+            "url": "https://t.co/short123",
+            "entities": {
+                "url": {
+                    "urls": [{
+                        "url": "https://t.co/short123",
+                        "expanded_url": "https://onlyfans.com/example",
+                    }]
+                }
+            },
+        }
+        target = FakeLegacyExtractor()
+        twitter_evidence(target)
+        self.assertEqual("https://onlyfans.com/example", target._transform_user(user)["url"])
 
 
 if __name__ == "__main__":

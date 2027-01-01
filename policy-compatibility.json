@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v11",
-  "implementation_sha256": "7f73b581facd40183a1d9204ad9be3971956d538fa72835fb95c207dc0cb15e7",
+  "implementation_sha256": "d1e118f9d64fb34f676cb7b2fc2ad096163a63526d37255d81f6ae47239e6ada",
   "decision": "compatible",
-  "reason": "Release 0.6.61 recognizes Reddit self-post embedded video asset URLs (v.redd.it/link/<post>/asset/<id>/... and reddit.com/link/<post>/video/<id>/player) in source.reddit_media and reddit_embeds so inline RedditVideo posts map cleanly to their native:reddit media ID instead of failing with source_rejected. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
+  "reason": "Release 0.6.62 preserves expanded Twitter/X profile website URLs from singular user.website and profile_bio.entities.url.urls (and expands legacy t.co website URLs) in gallery.twitter_evidence so Stash captures profile website links that upstream gallery-dl drops. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
 }
