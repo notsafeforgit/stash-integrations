@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from gallery_dl import config, extractor
-from gallery_dl.extractor.reddit import RedditAPI, RedditUserExtractor
+from gallery_dl.extractor.reddit import RedditAPI, RedditHomeExtractor, RedditUserExtractor
 
 from stash_ingest import reddit_profile
 from stash_ingest.client import drain_once
@@ -179,6 +179,37 @@ class ProfileGalleryTests(unittest.TestCase):
         self.assertEqual(user['resolved_links'], [{'url': 'https://myredlink.com/example', 'resolved_url': 'https://onlyfans.com/example'}])
         session.get.assert_called_once_with('https://myredlink.com/example', allow_redirects=False, timeout=15, stream=True)
         budget.assert_called_once_with('https://myredlink.com/example')
+
+    def test_author_home_search_for_matching_account_collection_observes_profile(self):
+        response = Mock(status_code=200, text=profile_html())
+        search_url = 'https://www.reddit.com/search?q=author%3AExample+nsfw%3Ayes&include_over_18=on&sort=top&t=year'
+        self.lease.run['target_url'] = search_url
+        self.lease.run['retrieval_url'] = search_url
+        with patch.object(RedditAPI, 'user_about', return_value=copy.deepcopy(USER)) as about, \
+                patch.object(RedditAPI, 'submissions_subreddit', return_value=iter(())), \
+                patch.object(RedditHomeExtractor, 'request', return_value=response), \
+                patch.object(reddit_profile, 'resolve_link', return_value='https://onlyfans.com/example'):
+            self.assertEqual(self.task(fixture=RedditHomeExtractor).run(), 0)
+        about.assert_called_once_with('Example')
+        events = self.events(kinds=('account.profile',))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]['source']['user']['social_links'], [{'url': 'https://myredlink.com/example'}])
+        self.assertEqual(events[0]['source']['user']['resolved_links'][0]['resolved_url'], 'https://onlyfans.com/example')
+
+    def test_home_search_without_profile_retrieval_or_arbitrary_query_skips_profile_observation(self):
+        for target_url, retrieval_url in (
+            ('https://www.reddit.com/search?q=author%3AExample+nsfw%3Ayes&include_over_18=on&sort=top&t=year', ''),
+            ('https://www.reddit.com/search?q=cats&include_over_18=on&sort=top&t=year',
+             'https://www.reddit.com/search?q=cats&include_over_18=on&sort=top&t=year'),
+        ):
+            with self.subTest(target_url=target_url, retrieval_url=retrieval_url):
+                self.lease.run['target_url'] = target_url
+                self.lease.run['retrieval_url'] = retrieval_url
+                with patch.object(RedditAPI, 'user_about') as about, \
+                        patch.object(RedditAPI, 'submissions_subreddit', return_value=iter(())):
+                    self.assertEqual(self.task(fixture=RedditHomeExtractor).run(), 0)
+                about.assert_not_called()
+        self.assertEqual(self.events(kinds=('account.profile',)), [])
 
 
 if __name__ == '__main__':

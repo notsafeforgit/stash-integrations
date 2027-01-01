@@ -11,11 +11,11 @@ import ipaddress
 import json
 import re
 import types
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import requests
 from gallery_dl import exception
-from gallery_dl.extractor.reddit import RedditUserExtractor
+from gallery_dl.extractor.reddit import RedditHomeExtractor, RedditUserExtractor
 
 from .encoding import InvalidData
 
@@ -217,24 +217,73 @@ def refresh(extractor, producer, user):
     return user
 
 
+HANDLE = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
+
+
+def search_profile_username(extractor, producer):
+    if not isinstance(extractor, RedditHomeExtractor) or extractor.subcategory != 'home-search':
+        return None
+    run = getattr(getattr(producer, 'lease', None), 'run', None)
+    if not isinstance(run, dict) or not run.get('retrieval_url') or run.get('retrieval_url') != extractor.url:
+        return None
+    parsed = urlsplit(extractor.url)
+    host = (parsed.hostname or '').lower()
+    if (parsed.scheme != 'https' or host not in {'reddit.com', 'www.reddit.com', 'old.reddit.com'}
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port is not None or parsed.fragment or parsed.path.strip('/') != 'search'):
+        return None
+    pairs = parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=32)
+    query = dict(pairs)
+    if len(query) != len(pairs) or query.get('include_over_18') != 'on':
+        return None
+    raw_q = query.get('q', '')
+    if not raw_q.startswith('author:') or not raw_q.endswith(' nsfw:yes'):
+        return None
+    handle = raw_q[len('author:'):-len(' nsfw:yes')]
+    if not HANDLE.fullmatch(handle):
+        return None
+    extra = {k: v for k, v in query.items() if k not in {'q', 'include_over_18', 'sort', 't'}}
+    sort, period = query.get('sort', ''), query.get('t', '')
+    if (extra or (sort not in {'', 'new', 'top'})
+            or (period not in {'', 'all'} and not (sort == 'top' and period == 'year'))):
+        return None
+    return handle
+
+
+def _observe_user(extractor, producer, user):
+    if isinstance(user, dict) and user.get('is_suspended') is True:
+        # Profile observation must not turn gallery-dl's explicit account
+        # state into a generic invalid-metadata failure before iteration.
+        raise exception.NotFoundError('Suspended User', False)
+    if isinstance(user, dict) and 'id' not in user:
+        raise exception.NotFoundError('user')
+    identity(user)
+    user = refresh(extractor, producer, user)
+    extractor.kwdict['user'] = user
+    producer.observe_profile({'category': 'reddit', 'user': user})
+    return user
+
+
 def install(extractor, producer):
-    if not isinstance(extractor, RedditUserExtractor) or extractor.groups[1] not in (None, '/submitted'):
+    if isinstance(extractor, RedditUserExtractor) and extractor.groups[1] in (None, '/submitted'):
+        original = extractor.submissions
+
+        def submissions(self):
+            result = original()  # user_about runs before listing iteration, even if empty.
+            _observe_user(self, producer, self.kwdict.get('user'))
+            return result
+
+        extractor.submissions = types.MethodType(submissions, extractor)
+        return
+
+    author = search_profile_username(extractor, producer)
+    if not author:
         return
     original = extractor.submissions
 
     def submissions(self):
-        result = original()  # user_about runs before listing iteration, even if empty.
-        user = self.kwdict.get('user')
-        if isinstance(user, dict) and user.get('is_suspended') is True:
-            # Profile observation must not turn gallery-dl's explicit account
-            # state into a generic invalid-metadata failure before iteration.
-            raise exception.NotFoundError('Suspended User', False)
-        if isinstance(user, dict) and 'id' not in user:
-            raise exception.NotFoundError('user')
-        identity(user)
-        user = refresh(self, producer, user)
-        self.kwdict['user'] = user
-        producer.observe_profile({'category': 'reddit', 'user': user})
-        return result
+        user = self.api.user_about(author)
+        _observe_user(self, producer, user)
+        return original()
 
     extractor.submissions = types.MethodType(submissions, extractor)
