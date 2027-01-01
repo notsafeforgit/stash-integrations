@@ -44,6 +44,9 @@ class ProfileParserTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in fetch.call_args_list], ['https://bit.ly/example', 'https://myredlink.com/example'])
         self.assertIsNone(reddit_profile.resolve_link('https://ordinary.invalid', fetch))
         self.assertEqual(fetch.call_count, 2)
+        allmylinks_fetch = Mock(return_value=(302, 'https://onlyfans.com/example/c1', ''))
+        self.assertEqual(reddit_profile.resolve_link('https://getallmylinks.xyz/example', allmylinks_fetch), 'https://onlyfans.com/example/c1')
+        allmylinks_fetch.assert_called_once_with('https://getallmylinks.xyz/example')
 
     def test_redirect_bounds_unsafe_targets_ambiguous_pages_and_no_script_execution(self):
         for target in ('http://127.0.0.1/admin', 'http://[::1]/', 'http://localhost/',

@@ -22,7 +22,8 @@ from .encoding import InvalidData
 MAX_HTML = 2 << 20
 MAX_LINKS = 32
 REDIRECTORS = frozenset({'myredlink.com', 'www.myredlink.com', 't.co',
-                        'bit.ly', 'tinyurl.com', 'www.tinyurl.com'})
+                        'bit.ly', 'tinyurl.com', 'www.tinyurl.com',
+                        'getallmylinks.xyz', 'www.getallmylinks.xyz'})
 BIO_URL = re.compile(r'''https?://[^\s<>"'`]+''', re.I)
 
 
