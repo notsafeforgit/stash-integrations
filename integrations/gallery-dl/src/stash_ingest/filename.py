@@ -65,9 +65,16 @@ class Template:
             if spec:
                 expression += ':' + spec
             expression += '}'
-            if field.split('[', 1)[0] in {'title', 'fulltitle'} or field == '_reddit[title]':
+            alternatives = [
+                alt.strip()
+                for alt in field.split('|')
+                if alt.strip() and not (
+                    len(alt.strip()) >= 2 and alt.strip()[0] == alt.strip()[-1] and alt.strip()[0] in {"'", '"'}
+                )
+            ]
+            if any(alt.split('[', 1)[0] in {'title', 'fulltitle'} or alt == '_reddit[title]' for alt in alternatives):
                 self.flexible.append(len(self.parts))
-            if field.split('[', 1)[0] in {'id', 'post_id', 'tweet_id', 'media_id', 'file_id', 'filename', 'web_media_id'} or field == '_reddit[id]':
+            if any(alt.split('[', 1)[0] in {'id', 'post_id', 'tweet_id', 'media_id', 'file_id', 'filename', 'web_media_id'} or alt == '_reddit[id]' for alt in alternatives):
                 self.has_identity = True
             self.parts.append((formatter.parse(expression, default).format_map, None))
 

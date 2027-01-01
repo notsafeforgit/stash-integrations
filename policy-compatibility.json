@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v11",
-  "implementation_sha256": "4b7f22071287e37d48b9a3d8dcdba5b939d49fe0a9edf420a86e54c808a1c98b",
+  "implementation_sha256": "c7f6fa7bdb85dc5224598b2dea901aaf5c8188ec126a27d163d2dd7470582b5c",
   "decision": "compatible",
-  "reason": "Release 0.6.64 extends reddit_profile.install to also observe account.profile (about.json and sh.reddit.com social_links) on verified profile-owned RedditHomeExtractor author:<handle> search retrieval runs so bio and social links are captured on the first run of a new Reddit backfill instead of waiting for /submitted passes. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
+  "reason": "Release 0.6.65 updates filename.Template to recognize gallery-dl pipe fallback expressions such as {title|''} and {_reddit[title]|''} as flexible title fields (and fallback identity fields) so UTF-8 byte budgeting shrinks long titles instead of raising FilenameFormatError. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
 }

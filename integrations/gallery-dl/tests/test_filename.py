@@ -78,13 +78,26 @@ class FilenameBudgetTests(unittest.TestCase):
 
     def test_reddit_redgifs_prefix_is_reserved_before_title(self):
         metadata={'_reddit':{'id':'1234567890123','title':'Long title '*100},'id':'VeryLongRedgifsIdentifierWithAdditionalWords','extension':'mp4'}
-        job,data,old,_=self.make('{_reddit[id]}_{id}_{num}_{_reddit[title]!W:Xb198/.../}.{extension}',metadata)
-        before=copy.deepcopy(data)
+        for template in (
+            '{_reddit[id]}_{id}_{num}_{_reddit[title]!W:Xb198/.../}.{extension}',
+            "{_reddit[id]}_{id}_{num}_{_reddit[title]|''!W:Xb198/.../}.{extension}",
+        ):
+            with self.subTest(template=template):
+                job,data,old,_=self.make(template,metadata)
+                before=copy.deepcopy(data)
+                filename=self.assertFits(job)
+                self.assertGreater(len(old.encode())+5,255)
+                self.assertTrue(filename.startswith('1234567890123_VeryLongRedgifsIdentifierWithAdditionalWords_12_'))
+                self.assertTrue(filename.endswith('.mp4'))
+                self.assertEqual(data,before)
+
+    def test_fallback_title_fields_remain_flexible_under_byte_budget(self):
+        job,data,old,_=self.make("{id}_{filename}_{title|''!W:Xb212/.../}.{extension}",
+                                 {'id':'abc123','filename':'VeryLongMediaFilenameSlug12345678901234567890','title':'Long title '*100,'extension':'mp4'})
         filename=self.assertFits(job)
         self.assertGreater(len(old.encode())+5,255)
-        self.assertTrue(filename.startswith('1234567890123_VeryLongRedgifsIdentifierWithAdditionalWords_12_'))
+        self.assertTrue(filename.startswith('abc123_VeryLongMediaFilenameSlug12345678901234567890_'))
         self.assertTrue(filename.endswith('.mp4'))
-        self.assertEqual(data,before)
 
     def test_gif_temp_name_fits_with_random_suffix(self):
         processor={'name':'exec','command':['python3','/fixture/gif_to_av1_qsv.py','{_path}']}
