@@ -182,8 +182,14 @@ def reddit_media(value):
                 stem = parts[0]
             elif ext.lower() not in {"jpg", "jpeg", "png", "webp", "avif", "jxl", "gif", "mp4", "webm"}:
                 return None
-        elif parsed.hostname == "v.redd.it" and len(parts) <= 2:
-            stem = parts[0]
+        elif parsed.hostname == "v.redd.it":
+            if (len(parts) in (4, 5) and parts[0] == "link" and parts[2] == "asset"
+                    and re.fullmatch(r"[A-Za-z0-9]+", parts[1])):
+                stem = parts[3]
+            elif 1 <= len(parts) <= 2 and parts[0] != "link":
+                stem = parts[0]
+            else:
+                return None
         else:
             return None
         return stem if re.fullmatch(r"[A-Za-z0-9]+", stem) else None

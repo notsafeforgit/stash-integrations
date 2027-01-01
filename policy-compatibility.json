@@ -2,7 +2,7 @@
   "schema": "stash-worker-compatibility-review-v1",
   "capture_contract": "stash-gallery-v1",
   "execution_contract": "stash-worker-execution-v11",
-  "implementation_sha256": "3322eed80a0a78a08a52d67c75697d764fe464294dd3b6bde02406fdc34e6b72",
+  "implementation_sha256": "7f73b581facd40183a1d9204ad9be3971956d538fa72835fb95c207dc0cb15e7",
   "decision": "compatible",
-  "reason": "Release 0.6.60 teaches outbox history retirement and archive receipt verification to accept terminal operational receipts pruned by Stash's 30-day operational history retention while continuing to verify source_runs metadata, unpruned receipt hashes, and active/recent runs. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
+  "reason": "Release 0.6.61 recognizes Reddit self-post embedded video asset URLs (v.redd.it/link/<post>/asset/<id>/... and reddit.com/link/<post>/video/<id>/player) in source.reddit_media and reddit_embeds so inline RedditVideo posts map cleanly to their native:reddit media ID instead of failing with source_rejected. Admitted commands, coverage, cursors, checkpoints, captures and retained outputs keep their meaning. Execution v11, producer schema 26 and capture v1 are unchanged."
 }

@@ -4,7 +4,11 @@ import re
 
 from .encoding import InvalidData
 
-REFERENCES = re.compile(r'!\[(?:img|video)\]\(([A-Za-z0-9]+)\)|https?://(?:i|preview|v)\.redd\.it/[^\s<>()[\]\\]+')
+REFERENCES = re.compile(
+    r'!\[(?:img|video)\]\(([A-Za-z0-9]+)\)'
+    r'|https?://(?:www\.)?reddit\.com/link/[A-Za-z0-9]+/video/([A-Za-z0-9]+)(?:/player)?(?:\?[^\s<>()[\]\\]*)?'
+    r'|https?://(?:i|preview|v)\.redd\.it/[^\s<>()[\]\\]+'
+)
 
 
 def entries(data):
@@ -27,7 +31,7 @@ def entries(data):
                 raise InvalidData('Reddit embedded media identifiers disagree')
     ordered = []
     for match in REFERENCES.finditer(data.get('selftext') or ''):
-        key = match[1] or reddit_media(match[0])
+        key = match[1] or match[2] or reddit_media(match[0])
         if key in metadata and key not in ordered:
             ordered.append(key)
     if len(metadata) == 1:
